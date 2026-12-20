@@ -42,3 +42,23 @@ stretched and so on); `"fixed"` switches to `record.width` x `record.height` for
 
 CS2 doesn't need focus while it records. If CS2 is already running with HLAE on the console
 port, it is reused and left open.
+
+## Clip new matches automatically
+
+    pnpm watch [--once] [--backlog N]
+
+Follows the CS2 2D viewer's match bot and records clips of every new match it downloads. In
+`config.json`, set `watch.botUrl` and `watch.botToken` to the same address and token the viewer's
+**Match bot → On another computer** uses (`BOT_TOKEN` in the bot's `.env`; or set the
+`AUTOCLIP_BOT_TOKEN` environment variable instead). The bot can be in Docker on a server, a script
+install, or the one inside the viewer app. Demos are fetched over its API, so the clipper needs no
+access to the bot's files. `watch.folders` can list demo folders to watch as well.
+
+- The linked account is the bot's first followed player, unless `linkedSteamId` is set.
+  `watch.clipAllFollowed` also clips the friends the bot follows who were in the match.
+- Matches from before the first run are skipped; `--backlog N` clips the newest N of them.
+- It never starts CS2 while CS2 is already open (you playing): it waits for the next check.
+- A match that fails is retried on the next checks, up to 3 times. Progress is kept in
+  `watch-state.json`; delete an entry to clip that match again.
+- `watch.maxClipsPerMatch` keeps only the best N per player; `watch.deleteDownloadedDemos`
+  removes the downloaded copy once its clips are recorded.

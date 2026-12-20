@@ -51,7 +51,7 @@ function restoreVideoConfigs(saved: Map<string, Buffer>, log: Log): void {
   }
 }
 
-function cs2Running(): boolean {
+export function cs2Running(): boolean {
   try {
     return execFileSync("tasklist", ["/FI", "IMAGENAME eq cs2.exe", "/NH"], { encoding: "utf8" }).includes("cs2.exe");
   } catch {

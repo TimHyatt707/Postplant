@@ -34,6 +34,23 @@ export interface Config {
   /** Kills in one highlight further apart than this become separate parts, stitched together. */
   stitchGapSec: number;
   record: RecordOptions;
+  watch: WatchOptions;
+}
+
+export interface WatchOptions {
+  /** The match bot's API, as in the viewer's "On another computer" (e.g. http://192.168.1.20:8730). Empty: don't ask a bot. */
+  botUrl: string;
+  /** The bot's BOT_TOKEN (from its .env). Can also come from the AUTOCLIP_BOT_TOKEN environment variable. */
+  botToken: string;
+  /** Folders to watch for new .dem files too (e.g. the viewer's demos folder or a NAS share). */
+  folders: string[];
+  pollMinutes: number;
+  /** Also clip the other followed players (friends) in each match, not just the linked account. */
+  clipAllFollowed: boolean;
+  /** At most this many clips per match per player (best first); 0 = all. */
+  maxClipsPerMatch: number;
+  /** Delete demos downloaded from the bot once their clips are recorded. */
+  deleteDownloadedDemos: boolean;
 }
 
 export interface RecordOptions {
@@ -86,11 +103,22 @@ const DEFAULTS: Config = {
     crf: 20,
     hideDemoUi: true,
   },
+  watch: {
+    botUrl: "",
+    botToken: "",
+    folders: [],
+    pollMinutes: 5,
+    clipAllFollowed: false,
+    maxClipsPerMatch: 0,
+    deleteDownloadedDemos: true,
+  },
 };
 
 export function loadConfig(file = path.join(ROOT, "config.json")): Config {
   const raw = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Config>) : {};
-  const cfg: Config = { ...DEFAULTS, ...raw, include: { ...DEFAULTS.include, ...raw.include }, record: { ...DEFAULTS.record, ...raw.record } };
+  const cfg: Config = { ...DEFAULTS, ...raw, include: { ...DEFAULTS.include, ...raw.include }, record: { ...DEFAULTS.record, ...raw.record }, watch: { ...DEFAULTS.watch, ...raw.watch } };
+  cfg.watch.botToken ||= process.env.AUTOCLIP_BOT_TOKEN ?? "";
+  cfg.watch.botUrl = cfg.watch.botUrl.replace(/\/+$/, "");
   cfg.record.outDir = path.resolve(ROOT, cfg.record.outDir);
   cfg.viewerDir = path.resolve(ROOT, cfg.viewerDir);
   cfg.botStateFile = path.resolve(ROOT, cfg.botStateFile);

@@ -14,5 +14,21 @@
   "padBeforeSec": 4,
   "padAfterSec": 2,
   "stitchGapSec": 8,
-  "botStateFile": "../cs2-2d-viewer/match-bot/data/state.json"
+  "botStateFile": "../cs2-2d-viewer/match-bot/data/state.json",
+  "record": {
+    "resolution": "game",
+    "width": 1920,
+    "height": 1080,
+    "fps": 60,
+    "crf": 20
+  },
+  "watch": {
+    "botUrl": "",
+    "botToken": "",
+    "folders": [],
+    "pollMinutes": 5,
+    "clipAllFollowed": false,
+    "maxClipsPerMatch": 0,
+    "deleteDownloadedDemos": true
+  }
 }

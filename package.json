@@ -8,7 +8,8 @@
     "plan": "node --max-old-space-size=8000 --import tsx src/cli.ts plan",
     "typecheck": "tsc --noEmit -p .",
     "con": "node --import tsx src/console.ts",
-    "record": "node --max-old-space-size=8000 --import tsx src/cli.ts record"
+    "record": "node --max-old-space-size=8000 --import tsx src/cli.ts record",
+    "watch": "node --max-old-space-size=8000 --import tsx src/cli.ts watch"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

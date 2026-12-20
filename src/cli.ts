@@ -2,9 +2,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadConfig } from "./config.ts";
-import { parseDemo } from "./parse.ts";
-import { findClips } from "./highlights.ts";
+import { buildPlan } from "./plan.ts";
 import { recordPlan } from "./record.ts";
+import { watch } from "./watch.ts";
 
 const args = process.argv.slice(2);
 const cmd = args.shift();
@@ -22,8 +22,15 @@ const option = (name: string) => {
   return v;
 };
 
+if (cmd === "watch") {
+  const cfg = loadConfig();
+  const backlog = Number(option("--backlog") ?? 0);
+  await watch(cfg, { once: flag("--once"), backlog });
+  process.exit(0);
+}
+
 if (cmd !== "plan" && cmd !== "record") {
-  console.log("usage: pnpm plan|record <demo.dem> [--all-kills] [--lowlights] [--others] [--player <steamid64>] [--out plan.json] [--max N] [--round N]");
+  console.log("usage: pnpm plan|record <demo.dem> [--all-kills] [--lowlights] [--others] [--player <steamid64>] [--out plan.json] [--max N] [--round N]\n       pnpm watch [--once] [--backlog N]");
   process.exit(cmd ? 1 : 0);
 }
 
@@ -41,12 +48,8 @@ if (!demo || !fs.existsSync(demo)) {
   process.exit(1);
 }
 
-const { replay, slots } = await parseDemo(demo, cfg.viewerDir, (s) => console.error(s));
-let clips = findClips(replay, cfg, slots);
-if (onlyRound) clips = clips.filter((c) => c.round === onlyRound);
-// --max: keep the best N (linked account first), recorded in match order.
-if (max) clips = [...clips].sort((a, b) => Number(b.linked) - Number(a.linked) || b.score - a.score).slice(0, max);
-clips.sort((a, b) => a.parts[0]!.startTick - b.parts[0]!.startTick);
+const built = await buildPlan(demo, cfg, { max, round: onlyRound }, (s) => console.error(s));
+const { replay, clips } = built;
 const tr = replay.meta.tickRate;
 const linked = replay.players.find((p) => p.steamid === cfg.linkedSteamId);
 console.log(`${replay.meta.map}, ${replay.rounds.length} rounds, focus: ${linked ? linked.name : "everyone (linked account not in this demo)"}`);
@@ -56,7 +59,7 @@ for (const c of clips) {
   console.log(`  ${c.linked ? "*" : " "} R${String(c.round).padStart(2)} ${c.player.padEnd(16).slice(0, 16)} ${c.kinds.join("+").padEnd(16)} ${c.tags.join(", ")}  ${secs.toFixed(0)}s${parts}`);
 }
 console.log(`${clips.length} clips`);
-const plan = { demo: path.resolve(demo), map: replay.meta.map, tickRate: tr, linkedSteamId: cfg.linkedSteamId, clips };
+const plan = { demo: built.demo, map: built.map, tickRate: tr, linkedSteamId: built.linkedSteamId, clips };
 if (cmd === "record") {
   const files = await recordPlan(plan, cfg.record);
   console.log(`${files.length} clips recorded in ${path.join(cfg.record.outDir)}`);

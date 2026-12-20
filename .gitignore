@@ -3,3 +3,4 @@ cache/
 clips/
 config.json
 *.dem
+watch-state.json
