@@ -567,6 +567,8 @@ function qualityLabel(q) {
   return q <= 16 ? "Near lossless" : q <= 19 ? "Very high" : q <= 23 ? "High" : q <= 26 ? "Medium" : "Low";
 }
 
+const AUDIO_KBPS = [96, 128, 160, 192, 256, 320];
+
 function encodingRows() {
   loadEncoders();
   const r = draft.record;
@@ -613,6 +615,18 @@ function encodingRows() {
       h("b", { class: "qval" }, `${qualityLabel(r.crf)} (${r.crf})`),
     ),
     custom ? h("div", { class: "row" }, h("span", { class: "note" }, "Your custom ffmpeg options (Advanced) are used instead of these.")) : null,
+    h(
+      "div",
+      { class: "row quality" },
+      h("label", { class: "l" }, "Audio"),
+      h("span", { class: "note" }, "Smaller files"),
+      h("input", { type: "range", min: 0, max: AUDIO_KBPS.length - 1, value: Math.max(0, AUDIO_KBPS.indexOf(r.audioKbps ?? 192)), oninput: (e) => {
+        r.audioKbps = AUDIO_KBPS[Number(e.target.value)];
+        e.target.parentElement.querySelector(".qval").textContent = `${r.audioKbps} kbps`;
+      }, onchange: () => renderSettings() }),
+      h("span", { class: "note" }, "Better quality"),
+      h("b", { class: "qval" }, `${r.audioKbps ?? 192} kbps`),
+    ),
   ];
 }
 

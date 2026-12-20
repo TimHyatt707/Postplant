@@ -63,7 +63,9 @@ nav button { background: none; border: 1px solid transparent; color: var(--dim);
 nav button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.05); color: var(--text); }
 nav button.active { color: var(--text); background: rgba(255, 255, 255, 0.06); border-color: var(--line-strong); }
 .status { margin-left: auto; display: flex; align-items: center; gap: 12px; }
-.phase { display: flex; align-items: center; gap: 8px; color: var(--dim); max-width: 420px; }
+.phase { display: flex; align-items: center; gap: 8px; color: var(--dim); max-width: 420px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
+.phase > span:not(.dot) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phase .dot { flex: none; }
 .phase strong { color: var(--text); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); flex: none; }
 .dot.on { background: var(--good); box-shadow: 0 0 10px var(--good); }

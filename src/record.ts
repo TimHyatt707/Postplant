@@ -231,7 +231,7 @@ function muxTake(opts: RecordOptions, take: string, out: string): void {
   const video = findFile(take, /\.mp4$/);
   if (!video) throw new Error(`no video in ${take}`);
   const wav = findFile(take, /\.wav$/);
-  if (wav) ffmpeg(opts, ["-i", video, "-i", wav, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", out]);
+  if (wav) ffmpeg(opts, ["-i", video, "-i", wav, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", `${opts.audioKbps || 192}k`, "-shortest", out]);
   else fs.copyFileSync(video, out);
 }
 

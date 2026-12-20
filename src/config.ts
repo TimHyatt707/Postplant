@@ -95,6 +95,8 @@ export interface RecordOptions {
   crf: number;
   /** H.264 (AVC) plays everywhere; H.265 (HEVC) is about as good at a smaller size. */
   codec: "h264" | "hevc";
+  /** AAC audio bitrate in kbps. */
+  audioKbps: number;
   /** "cpu" (x264/x265) or a GPU's encoder: "amf" (AMD), "nvenc" (NVIDIA), "qsv" (Intel). */
   encoder: "cpu" | "amf" | "nvenc" | "qsv";
   /** Advanced: ffmpeg video options used instead of codec/encoder/quality (the output file is added). */
@@ -158,6 +160,7 @@ const DEFAULTS: Config = {
     fps: 60,
     crf: 20,
     codec: "h264",
+    audioKbps: 192,
     encoder: "cpu",
     customArgs: "",
     launchOptions: "",
