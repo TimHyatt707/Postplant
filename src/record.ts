@@ -7,6 +7,7 @@ import { CS2_DIR, DATA, STEAM, type HudOptions, type RecordOptions, resolveHlaeD
 import type { Clip } from "./highlights.ts";
 import { NetCon, sleep } from "./netcon.ts";
 import { customArgsProblem, videoArgs } from "./encode.ts";
+import { demoPlayedAt } from "./parse.ts";
 
 const DEFAULT_CS2 = path.join(CS2_DIR, "game/bin/win64/cs2.exe");
 
@@ -346,7 +347,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
   const outDir = perMatch ? path.join(opts.outDir, demoBase) : opts.outDir;
   const rawDir = perMatch ? path.join(outDir, "raw") : path.join(outDir, ".democlip-raw", demoBase);
   // Without match folders, names carry the match so clips from different games don't collide.
-  const demoTime = fs.existsSync(plan.demo) ? fs.statSync(plan.demo).mtimeMs : Date.now();
+  const demoTime = fs.existsSync(plan.demo) ? demoPlayedAt(plan.demo, fs.statSync(plan.demo).mtimeMs) : Date.now();
   const prefix = perMatch ? "" : `${matchStamp(demoTime)} ${mapLabel(plan.map)} `;
   fs.mkdirSync(rawDir, { recursive: true });
   const written: string[] = [];

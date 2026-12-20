@@ -6,7 +6,7 @@ import { EventEmitter } from "node:events";
 import { DATA, loadConfig, resolveHlaeDir, type Config } from "./config.ts";
 import { hasFfmpeg, installFfmpeg, installHlae, installedVersion, latestHlae, newer, type Release } from "./hlae.ts";
 import { buildPlan } from "./plan.ts";
-import { demoMap } from "./parse.ts";
+import { demoMap, demoPlayedAt } from "./parse.ts";
 import { cs2Running, recordPlan, readLibraryIndex, type ClipRecord } from "./record.ts";
 import type { Clip } from "./highlights.ts";
 import { BOT_DEMOS, botEnabled, fetchNewBotDemos } from "./bot.ts";
@@ -72,6 +72,8 @@ export interface DemoInfo {
   folder: string;
   size: number;
   mtime: number;
+  /** When the match was played (falls back to mtime). */
+  playedAt: number;
   map: string;
   job: Job | null;
   queued: boolean;
@@ -262,13 +264,14 @@ export class Engine extends EventEmitter {
         const file = path.join(dir, name);
         try {
           const st = fs.statSync(file);
-          out.push({ file, name, folder: dir, size: st.size, mtime: st.mtimeMs, map: demoMap(file, st.size, st.mtimeMs), job: this.st.jobs[file] ?? null, queued: this.tasks.some((t) => t.demo === file) });
+          out.push({ file, name, folder: dir, size: st.size, mtime: st.mtimeMs, playedAt: demoPlayedAt(file, st.mtimeMs), map: demoMap(file, st.size, st.mtimeMs), job: this.st.jobs[file] ?? null, queued: this.tasks.some((t) => t.demo === file) });
         } catch {
           // gone between listing and stat
         }
       }
     }
-    return out.sort((a, b) => b.mtime - a.mtime);
+    // Newest match first: download dates jump around when older matches are downloaded later.
+    return out.sort((a, b) => b.playedAt - a.playedAt || b.mtime - a.mtime);
   }
 
   /** Every highlight in a demo, marking the ones already recorded. */

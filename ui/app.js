@@ -390,7 +390,7 @@ function renderDemos() {
       ? h(
           "table",
           {},
-          h("thead", {}, h("tr", {}, h("th", {}, "Demo"), h("th", {}, "Map"), h("th", {}, "Date"), h("th", {}, "Size"), h("th", {}, "Status"), h("th", {}))),
+          h("thead", {}, h("tr", {}, h("th", {}, "Demo"), h("th", {}, "Map"), h("th", {}, "Played"), h("th", {}, "Size"), h("th", {}, "Status"), h("th", {}))),
           h(
             "tbody",
             {},
@@ -400,7 +400,7 @@ function renderDemos() {
                 {},
                 h("td", { class: "name" }, d.name),
                 h("td", {}, mapName(d.map || d.job?.map) || "—"),
-                h("td", {}, fmtDate(d.mtime)),
+                h("td", { title: d.playedAt !== d.mtime ? `Played ${new Date(d.playedAt).toLocaleString()}\nDownloaded ${new Date(d.mtime).toLocaleString()}` : "" }, fmtDate(d.playedAt)),
                 h("td", {}, fmtSize(d.size)),
                 h("td", {}, demoBadge(d)),
                 h(

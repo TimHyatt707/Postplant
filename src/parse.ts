@@ -185,3 +185,44 @@ export function parseDemo(demoPath: string, log: (s: string) => void = () => {})
   fs.writeFileSync(file, JSON.stringify(match));
   return match;
 }
+
+/**
+ * When the match was played (ms): from CS2's .dem.info next to a matchmaking demo (its match
+ * start time), else from a match bot name (2026-12-20_0508_<matchid>.dem, UTC), else the file's
+ * date, which is only when it was downloaded or copied.
+ */
+export function demoPlayedAt(demoPath: string, mtime: number): number {
+  try {
+    const b = fs.readFileSync(`${demoPath}.info`);
+    // CDataGCCStrike15_v2_MatchInfo: field 2 is matchtime (unix seconds, varint).
+    let i = 0;
+    const varint = (): number => {
+      let r = 0;
+      let mul = 1;
+      for (;;) {
+        const x = b[i++];
+        if (x === undefined) throw new Error("short");
+        r += (x & 127) * mul;
+        mul *= 128;
+        if (!(x & 128)) return r;
+      }
+    };
+    while (i < b.length) {
+      const tag = varint();
+      const field = Math.floor(tag / 8);
+      const type = tag % 8;
+      if (type === 0) {
+        const v = varint();
+        if (field === 2 && v > 1e9) return v * 1000;
+      } else if (type === 2) i += varint();
+      else if (type === 1) i += 8;
+      else if (type === 5) i += 4;
+      else break;
+    }
+  } catch {
+    // no .info: try the name
+  }
+  const m = /^(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})_\d+\.dem$/i.exec(path.basename(demoPath));
+  if (m) return Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!);
+  return mtime;
+}
