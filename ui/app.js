@@ -375,7 +375,7 @@ async function openPicker(file) {
       h(
         "div",
         { class: "dialog" },
-        h("div", { class: "dialog-head" }, h("h3", {}, `${mapName(plan.map)} · ${name}`), h("button", { onclick: closeModal }, "Close")),
+        h("div", { class: "dialog-head" }, h("h3", {}, mapName(plan.map), " ", h("span", { class: "name" }, name)), h("button", { onclick: closeModal }, "Close")),
         h(
           "div",
           { class: "dialog-body" },

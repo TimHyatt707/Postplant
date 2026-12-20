@@ -8,7 +8,19 @@ import { Engine } from "./engine.ts";
 
 const PORT = Number(process.env.AUTOCLIP_PORT ?? 8740);
 const UI = path.join(ROOT, "ui");
-const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" };
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+};
+/** Fonts shared with the CS2 2D viewer, served from their npm packages. */
+const FONTS: Record<string, string> = {
+  inter: path.join(ROOT, "node_modules", "@fontsource-variable", "inter"),
+  barlow: path.join(ROOT, "node_modules", "@fontsource", "barlow-condensed"),
+};
 
 const engine = new Engine();
 
@@ -151,6 +163,14 @@ const server = http.createServer(async (req, res) => {
       const file = clipPath(decodeURIComponent(url.pathname.slice("/media/".length)));
       if (!fs.existsSync(file)) return send(res, 404, { error: "Not found." });
       return serveFile(req, res, file, "video/mp4");
+    }
+    const font = /^\/fonts\/(inter|barlow)\/(.+)$/.exec(url.pathname);
+    if (req.method === "GET" && font) {
+      const base = FONTS[font[1]!]!;
+      const file = path.resolve(base, decodeURIComponent(font[2]!));
+      if (!file.startsWith(base + path.sep) || !/\.(css|woff2?)$/.test(file) || !fs.existsSync(file)) return send(res, 404, { error: "Not found." });
+      res.writeHead(200, { "content-type": TYPES[path.extname(file)]!, "cache-control": "max-age=86400" });
+      return fs.createReadStream(file).pipe(res);
     }
     if (req.method === "GET" && !url.pathname.startsWith("/api/")) {
       const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
