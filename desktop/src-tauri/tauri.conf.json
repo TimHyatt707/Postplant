@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "CS2 Democlip",
   "mainBinaryName": "cs2-democlip",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "identifier": "com.cs2tools.democlip",
   "build": {
     "frontendDist": "../splash"

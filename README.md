@@ -94,7 +94,8 @@ The CS2 2D Replay Viewer's match bot downloads every new Premier and competitive
 **Settings → Match bot** at it (the viewer's built-in bot at `http://127.0.0.1:8731`, or one on a
 server) with its `BOT_TOKEN`, and **Test** it. While Watch is on, matches the bot downloads after
 Watch was turned on are fetched into `bot-demos` next to the settings and clipped like any other
-demo. Fetched demos are deleted once clipped unless you untick that; the bot keeps its own copy.
+demo. Older matches: **Fetch** (newest 5, 10, 25 or all) downloads them into the same folder,
+where they show up under **Demos** to clip by hand. Fetched demos are deleted once clipped unless you untick that; the bot keeps its own copy.
 
 The viewer's built-in bot already saves to `Documents\CS2 Match Demos`, so watching that folder
 works too, without a token.

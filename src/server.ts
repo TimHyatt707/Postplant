@@ -60,20 +60,84 @@ function clipPath(rel: string): string {
   return file;
 }
 
+/**
+ * Windows' own folder picker (the Explorer-style "Select Folder" dialog, IFileOpenDialog with
+ * FOS_PICKFOLDERS); the old tree-only FolderBrowserDialog is what .NET gives otherwise.
+ */
+const FOLDER_PICKER = `
+using System;
+using System.Runtime.InteropServices;
+public static class DemoclipFolderPicker {
+  [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")] class FileOpenDialog {}
+  [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IShellItem {
+    void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
+    void GetParent(out IShellItem ppsi);
+    void GetDisplayName(uint sigdn, [MarshalAs(UnmanagedType.LPWStr)] out string name);
+  }
+  [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IFileOpenDialog {
+    [PreserveSig] int Show(IntPtr parent);
+    void SetFileTypes(uint n, IntPtr specs);
+    void SetFileTypeIndex(uint i);
+    void GetFileTypeIndex(out uint i);
+    void Advise(IntPtr events, out uint cookie);
+    void Unadvise(uint cookie);
+    void SetOptions(uint fos);
+    void GetOptions(out uint fos);
+    void SetDefaultFolder(IShellItem item);
+    void SetFolder(IShellItem item);
+    void GetFolder(out IShellItem item);
+    void GetCurrentSelection(out IShellItem item);
+    void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string name);
+    void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string name);
+    void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
+    void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
+    void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
+    void GetResult(out IShellItem item);
+  }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+  static extern void SHCreateItemFromParsingName(string path, IntPtr pbc, ref Guid riid, out IShellItem item);
+  public static string Pick(string title, string start, IntPtr owner) {
+    var d = (IFileOpenDialog)new FileOpenDialog();
+    uint fos; d.GetOptions(out fos);
+    d.SetOptions(fos | 0x20 | 0x40); // FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM
+    d.SetTitle(title);
+    if (!string.IsNullOrEmpty(start) && System.IO.Directory.Exists(start)) {
+      try { var iid = typeof(IShellItem).GUID; IShellItem s; SHCreateItemFromParsingName(start, IntPtr.Zero, ref iid, out s); d.SetFolder(s); } catch {}
+    }
+    if (d.Show(owner) != 0) return null;
+    IShellItem r; d.GetResult(out r);
+    string path; r.GetDisplayName(0x80058000, out path); // SIGDN_FILESYSPATH
+    return path;
+  }
+}`;
+
+function psString(s: string): string {
+  return `'${s.replace(/'/g, "''")}'`;
+}
+
 /** Windows dialogs, shown on top of the browser. */
-function dialog(kind: "folder" | "clips" | "demo"): Promise<string | null> {
-  const owner = "$f=New-Object System.Windows.Forms.Form; $f.TopMost=$true; $f.ShowInTaskbar=$false;";
+function dialog(kind: "folder" | "clips" | "demo", start = ""): Promise<string | null> {
+  const owner = "Add-Type -AssemblyName System.Windows.Forms; $f=New-Object System.Windows.Forms.Form; $f.TopMost=$true; $f.ShowInTaskbar=$false; $f.Opacity=0; $null=$f.Show();";
   const ps =
     kind !== "demo"
-      ? `Add-Type -AssemblyName System.Windows.Forms; ${owner} $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.ShowNewFolderButton=$true; $d.Description='${kind === "clips" ? "Folder for recorded clips" : "Folder with CS2 demos"}'; if($d.ShowDialog($f) -eq 'OK'){[Console]::Out.Write($d.SelectedPath)}`
-      : `Add-Type -AssemblyName System.Windows.Forms; ${owner} $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Filter='CS2 demos (*.dem)|*.dem'; if($d.ShowDialog($f) -eq 'OK'){[Console]::Out.Write($d.FileName)}`;
+      ? `${owner} Add-Type -TypeDefinition @'\n${FOLDER_PICKER}\n'@\n$p=[DemoclipFolderPicker]::Pick(${psString(kind === "clips" ? "Folder for recorded clips" : "Folder with CS2 demos")}, ${psString(start)}, $f.Handle); if($p){[Console]::Out.Write("<<$p>>")}`
+      : `${owner} $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Filter='CS2 demos (*.dem)|*.dem'; if($d.ShowDialog($f) -eq 'OK'){[Console]::Out.Write("<<$($d.FileName)>>")}`;
+  // Encoded, so the C# and quotes pass through unchanged.
+  const encoded = Buffer.from(ps, "utf16le").toString("base64");
   return new Promise((resolve) => {
-    execFile("powershell.exe", ["-NoProfile", "-STA", "-Command", ps], { windowsHide: true }, (err, out) => resolve(err ? null : out.trim() || null));
+    execFile("powershell.exe", ["-NoProfile", "-STA", "-EncodedCommand", encoded], { windowsHide: true }, (err, out) => resolve(err ? null : (/<<(.+?)>>/s.exec(out)?.[1] ?? null)));
   });
 }
 
-function reveal(file: string): void {
-  spawn("explorer.exe", [`/select,${file}`], { detached: true, stdio: "ignore" }).unref();
+/** Opens Explorer on a folder, or on a file's folder with the file selected. */
+function reveal(target: string): void {
+  const p = path.resolve(target);
+  const isDir = fs.existsSync(p) && fs.statSync(p).isDirectory();
+  // Explorer parses its own command line: the path must be quoted as one piece after /select,.
+  const args = isDir ? `"${p}"` : `/select,"${p}"`;
+  spawn("explorer.exe", [args], { detached: true, stdio: "ignore", windowsVerbatimArguments: true }).unref();
 }
 
 function checks(cfg: Config) {
@@ -124,6 +188,14 @@ const server = http.createServer(async (req, res) => {
       writeSettings(next);
       engine.reloadConfig();
       return send(res, 200, { ok: true });
+    }
+    if (route === "POST /api/bot/fetch") {
+      const { count } = await body<{ count: number }>(req);
+      try {
+        return send(res, 200, { ok: true, fetched: await engine.fetchOlderBotDemos(Math.max(1, Math.min(100, Number(count) || 5))) });
+      } catch (e) {
+        return send(res, 200, { ok: false, error: (e as Error).message });
+      }
     }
     if (route === "POST /api/hlae/check") return send(res, 200, await engine.checkHlae());
     if (route === "POST /api/hlae/install") {
@@ -189,8 +261,8 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (route === "POST /api/pick") {
-      const { kind } = await body<{ kind: "folder" | "clips" | "demo" }>(req);
-      return send(res, 200, { path: await dialog(kind) });
+      const { kind, start } = await body<{ kind: "folder" | "clips" | "demo"; start?: string }>(req);
+      return send(res, 200, { path: await dialog(kind, start) });
     }
     if (req.method === "GET" && url.pathname.startsWith("/media/")) {
       const file = clipPath(decodeURIComponent(url.pathname.slice("/media/".length)));

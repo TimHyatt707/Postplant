@@ -710,6 +710,8 @@ function hudSection() {
 /** Result of the last "Test" of the match bot address and token. */
 let botTest = null;
 
+let botFetch = null;
+
 function botSection() {
   const b = draft.bot;
   const live = state.status?.bot;
@@ -720,7 +722,7 @@ function botSection() {
     h(
       "p",
       { class: "hint" },
-      "Optional. Clips the matches the CS2 2D viewer's match bot downloads, also when it runs on another computer. Matches played after you turn Watch on are fetched and clipped; the bot keeps its own copies.",
+      "Optional. Clips the matches the CS2 2D viewer's match bot downloads, also when it runs on another computer. Matches played after you turn Watch on are fetched and clipped automatically; older ones can be fetched below. The bot keeps its own copies.",
     ),
     h("div", { class: "row" }, check("bot.enabled", "Use the match bot")),
     b.enabled
@@ -730,6 +732,31 @@ function botSection() {
           h("div", { class: "row" }, h("label", { class: "l" }, "Bot token"), text("bot.token", { type: "password", placeholder: "BOT_TOKEN from the bot's .env", class: "wide" })),
           h("div", { class: "row" }, h("span", { class: "note" }, "The same token the viewer uses for the bot (48 characters). Not a Steam Web API key.")),
           h("div", { class: "row" }, check("bot.deleteDemos", "Delete fetched demos once they're clipped")),
+          h(
+            "div",
+            { class: "row" },
+            h("label", { class: "l" }, "Older matches"),
+            h("select", { id: "bot-older" }, [5, 10, 25, 100].map((n) => h("option", { value: n }, n === 100 ? "All" : `Newest ${n}`))),
+            h(
+              "button",
+              {
+                disabled: botFetch?.pending || JSON.stringify(draft.bot) !== JSON.stringify(state.settings.settings.bot),
+                title: "Save first",
+                onclick: async () => {
+                  botFetch = { pending: true };
+                  renderSettings();
+                  botFetch = await api("POST", "/api/bot/fetch", { count: Number(document.getElementById("bot-older").value) }).catch((e) => ({ ok: false, error: e.message }));
+                  renderSettings();
+                },
+              },
+              botFetch?.pending ? "Fetching…" : "Fetch",
+            ),
+            botFetch && !botFetch.pending
+              ? botFetch.ok
+                ? h("span", { class: "ok" }, botFetch.fetched ? `${plural(botFetch.fetched, "match", "matches")} fetched: clip them under Demos` : "No older matches left to fetch")
+                : h("span", { class: "bad" }, botFetch.error)
+              : h("span", { class: "note" }, "matches played before Watch was on; they show up under Demos to clip"),
+          ),
           h(
             "div",
             { class: "row" },
@@ -811,8 +838,10 @@ function renderSettings() {
             "button",
             {
               onclick: async () => {
-                const { path } = await api("POST", "/api/pick", { kind: "folder" });
-                if (path && !draft.watch.folders.includes(path)) set("watch.folders", [...draft.watch.folders, path]);
+                const { path } = await api("POST", "/api/pick", { kind: "folder", start: draft.watch.folders.at(-1) ?? eff.folders[0] ?? "" });
+                // With no folders set, CS2's own folder is watched: keep it when adding one.
+                const current = draft.watch.folders.length ? draft.watch.folders : eff.folders;
+                if (path && !current.some((f) => f.toLowerCase() === path.toLowerCase())) set("watch.folders", [...current, path]);
               },
             },
             "Add folder…",
@@ -905,7 +934,7 @@ function renderSettings() {
             "button",
             {
               onclick: async () => {
-                const { path } = await api("POST", "/api/pick", { kind: "clips" });
+                const { path } = await api("POST", "/api/pick", { kind: "clips", start: state.settings.effective.outDir });
                 if (path) set("record.outDir", path);
               },
             },

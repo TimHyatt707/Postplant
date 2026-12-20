@@ -346,6 +346,31 @@ export class Engine extends EventEmitter {
   }
 
   /** Fetches matches the bot downloaded since watching began. */
+  private fetchingOlder = false;
+
+  /**
+   * Downloads the newest `count` bot matches not fetched yet, whenever they were played. They show
+   * up under Demos to clip by hand (they're older than Watch, so the watcher leaves them).
+   */
+  async fetchOlderBotDemos(count: number): Promise<number> {
+    if (!botEnabled(this.cfg)) throw new Error("Turn on the match bot and save first.");
+    if (this.fetchingOlder) throw new Error("Already fetching matches from the bot.");
+    this.fetchingOlder = true;
+    try {
+      const fetched = new Set(this.st.botFetched ?? []);
+      const got = await fetchNewBotDemos(this.cfg, 0, fetched, (s) => this.log(s), count);
+      if (got.length) {
+        this.st.botFetched = [...fetched, ...got];
+        this.saveState();
+      }
+      this.log(got.length ? `match bot: ${got.length} older match${got.length === 1 ? "" : "es"} fetched; clip them under Demos` : "match bot: no older matches left to fetch");
+      this.emit("library");
+      return got.length;
+    } finally {
+      this.fetchingOlder = false;
+    }
+  }
+
   private async syncBot(): Promise<void> {
     const fetched = new Set(this.st.botFetched ?? []);
     try {

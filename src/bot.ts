@@ -59,12 +59,14 @@ export async function botStatus(url: string, token: string): Promise<BotStatus> 
  * Downloads the bot's demos of matches played since `since` that weren't fetched before.
  * Returns the match ids fetched; each file's date is set to when the match was played.
  */
-export async function fetchNewBotDemos(cfg: Config, since: number, fetched: Set<string>, log: (s: string) => void): Promise<string[]> {
+export async function fetchNewBotDemos(cfg: Config, since: number, fetched: Set<string>, log: (s: string) => void, limit = Infinity): Promise<string[]> {
   const status = await botStatus(cfg.bot.url, cfg.bot.token);
   const got: string[] = [];
-  for (const m of status.matches) {
-    if (m.status !== "downloaded" || fetched.has(m.matchId)) continue;
-    if (!m.matchTime || m.matchTime < since) continue;
+  const matches = status.matches
+    .filter((m) => m.status === "downloaded" && !fetched.has(m.matchId) && m.matchTime && m.matchTime >= since)
+    .sort((a, b) => (b.matchTime ?? 0) - (a.matchTime ?? 0))
+    .slice(0, limit);
+  for (const m of matches) {
     fs.mkdirSync(BOT_DEMOS, { recursive: true });
     const name = (m.name ?? `match_${m.matchId}.dem`).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
     const file = path.join(BOT_DEMOS, name);
@@ -73,7 +75,7 @@ export async function fetchNewBotDemos(cfg: Config, since: number, fetched: Set<
     if (!res.body) throw new Error("The bot sent an empty demo.");
     await pipeline(Readable.fromWeb(res.body as never), fs.createWriteStream(file + ".part"));
     fs.renameSync(file + ".part", file);
-    const t = new Date(m.matchTime);
+    const t = new Date(m.matchTime ?? Date.now());
     fs.utimesSync(file, t, t);
     got.push(m.matchId);
   }
