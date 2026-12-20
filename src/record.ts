@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
-import { CS2_DIR, DATA, STEAM, type HudOptions, type RecordOptions } from "./config.ts";
+import { CS2_DIR, DATA, STEAM, type HudOptions, type RecordOptions, resolveHlaeDir } from "./config.ts";
 import type { Clip } from "./highlights.ts";
 import { NetCon, sleep } from "./netcon.ts";
 import { customArgsProblem, videoArgs } from "./encode.ts";
@@ -20,7 +20,7 @@ export interface PlanFile {
 type Log = (s: string) => void;
 
 function hlaeDir(opts: Pick<RecordOptions, "hlaeDir">): string {
-  return opts.hlaeDir || path.join(os.homedir(), "Tools", "HLAE");
+  return resolveHlaeDir(opts).dir;
 }
 
 /** The game's csgo folder (demos must be played from inside it). */
@@ -171,6 +171,12 @@ function quote(s: string): string {
 }
 
 export function ffmpegPath(opts: Pick<RecordOptions, "hlaeDir">): string {
+  // HLAE also takes an ffmpeg.ini pointing at an ffmpeg elsewhere.
+  const ini = path.join(hlaeDir(opts), "ffmpeg", "ffmpeg.ini");
+  if (fs.existsSync(ini)) {
+    const p = /^\s*Path\s*=\s*(.+?)\s*$/im.exec(fs.readFileSync(ini, "utf8"))?.[1];
+    if (p && fs.existsSync(p)) return p;
+  }
   return path.join(hlaeDir(opts), "ffmpeg", "bin", "ffmpeg.exe");
 }
 
@@ -301,7 +307,8 @@ function addToLibraryIndex(dir: string, rec: ClipRecord): void {
 
 export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log = console.log, hooks: RecordHooks = {}): Promise<string[]> {
   const cs2Exe = opts.cs2Exe || DEFAULT_CS2;
-  if (!fs.existsSync(path.join(hlaeDir(opts), "HLAE.exe"))) throw new Error(`HLAE not found in ${hlaeDir(opts)}`);
+  if (!fs.existsSync(path.join(hlaeDir(opts), "HLAE.exe"))) throw new Error(`HLAE isn't installed (looked in ${hlaeDir(opts)}). Install it in Settings → HLAE.`);
+  if (!fs.existsSync(ffmpegPath(opts)) && !fs.existsSync(path.join(hlaeDir(opts), "ffmpeg", "ffmpeg.ini"))) throw new Error("ffmpeg isn't installed for HLAE. Install it in Settings → HLAE.");
   if (!fs.existsSync(ffmpegPath(opts))) throw new Error(`HLAE has no ffmpeg at ${ffmpegPath(opts)}`);
   if (!plan.clips.length) return [];
   const argsProblem = opts.customArgs.trim() ? customArgsProblem(opts.customArgs) : null;

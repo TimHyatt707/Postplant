@@ -11,9 +11,8 @@ linked account (the one last logged in to Steam on this PC), and optionally for 
 
 ## Run it
 
-Needs CS2 and Steam, [HLAE](https://github.com/advancedfx/advancedfx/releases) unpacked to
-`%USERPROFILE%\Tools\HLAE` (or set **Settings → HLAE**) with an `ffmpeg.exe` in `HLAE\ffmpeg\bin\`,
-and Node 22.18+ with pnpm.
+Needs CS2, Steam, and Node 22.18+ with pnpm. HLAE and ffmpeg are installed by Democlip itself
+(see [HLAE](#hlae)).
 
 ```sh
 pnpm install
@@ -43,9 +42,18 @@ pnpm con "<command>"          # send a console command to a running CS2 (debuggi
 
 ## Windows app
 
-A [Tauri 2](https://v2.tauri.app) shell around the same page. It ships its own Node, so it needs
-nothing else installed besides CS2 and HLAE. Closing the window keeps it in the tray, watching;
-**Quit** in the tray menu stops it.
+Each release has two downloads:
+
+- **`CS2 Democlip_<version>_x64-setup.exe`**: installs for your user (no admin), with a Start menu
+  entry and an uninstaller.
+- **`CS2 Democlip_<version>_x64-portable.zip`**: unzip anywhere and run `CS2 Democlip.exe`.
+  Settings, watch state, cache, HLAE and ffmpeg stay in that folder (`data\`, `tools\`);
+  `portable.txt` is what makes it portable.
+
+Both need WebView2, which Windows 10 and 11 already have. The app is a
+[Tauri 2](https://v2.tauri.app) shell around the same page and ships its own Node, so nothing else
+needs installing besides CS2. Closing the window keeps it in the tray, watching; **Quit** in the
+tray menu stops it.
 
 Build it yourself (needs Rust, the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 and Node 22.18+; `node.exe` is copied from the Node doing the build):
@@ -53,14 +61,32 @@ and Node 22.18+; `node.exe` is copied from the Node doing the build):
 ```sh
 cd desktop
 pnpm install
-pnpm build        # installer in desktop/src-tauri/target/release/bundle/nsis
+pnpm build        # bundle/nsis (installer) and bundle/portable (zip) in desktop/src-tauri/target/release
 ```
 
 The installed app keeps its settings, watch state and parse cache in
-`%APPDATA%\com.cs2tools.democlip` (with the service's `service.log`) and its clips in
+`%APPDATA%\com.cs2tools.democlip` (with the service's `service.log`), HLAE and ffmpeg in
+`%LOCALAPPDATA%\com.cs2tools.democlip\tools`, and its clips in
 `Videos\CS2 Democlip` unless you pick another folder. Run from source, all of that stays in the
 project folder. If the clipper is already running from source, the app shows that one instead of
 starting its own. Settings from CS2 Autoclip (this app's name before 0.5.0) are carried over.
+
+## HLAE
+
+[HLAE](https://github.com/advancedfx/advancedfx) records CS2 frame by frame and ffmpeg encodes
+what it records. On first start Democlip downloads the latest HLAE release and an ffmpeg build
+([BtbN's](https://github.com/BtbN/FFmpeg-Builds), GPL, so it has x264/x265; a 200 MB download of
+which only `ffmpeg.exe` is kept), checks each against the SHA-256 that GitHub publishes for it, and
+puts ffmpeg in `HLAE\ffmpeg\bin`, where HLAE looks for it.
+
+It then checks for a new HLAE once a day (CS2 updates often need one) and installs it between jobs,
+never while CS2 is open. The new copy is unpacked next to the old one and swapped in when complete;
+the ffmpeg already set up is kept. **Settings → HLAE** shows the version, has **Check for updates**
+and an install/update button, and **Keep HLAE installed and up to date** (on by default) turns the
+automatic part off.
+
+An HLAE you already have in `%USERPROFILE%\Tools\HLAE`, or in a folder set in Settings, is used
+instead (and kept up to date the same way). An `ffmpeg.ini` in its `ffmpeg` folder works too.
 
 ## Match bot: clip your matchmaking demos automatically
 
@@ -124,12 +150,13 @@ in the game end up.
 | `src/highlights.ts`, `src/plan.ts` | Finds the highlights per round and turns them into clips: start and end ticks, parts to stitch, names and tags. |
 | `src/record.ts` | Starts or reuses CS2 through HLAE, plays the demo over the remote console, records each part and joins them with ffmpeg. |
 | `src/encode.ts` | ffmpeg options for each codec and encoder, and which encoders work on this PC. |
+| `src/hlae.ts` | Installs and updates HLAE and ffmpeg from their GitHub releases, checking each download's SHA-256. |
 | `src/netcon.ts`, `src/console.ts` | CS2's remote console (`-netconport`). |
 | `src/engine.ts` | The watcher and job queue: folders, watch state, clip library. |
 | `src/bot.ts` | Fetching demos from the match bot. |
 | `src/server.ts`, `ui/` | The local service on 127.0.0.1:8740 and the page (plain JS, no build step). |
 | `src/config.ts` | Settings (`config.json`), defaults and where data lives. |
-| `desktop/` | The Windows app: Tauri config, icons, splash page and the Rust side that runs the bundled service. `scripts/prepare-service.mjs` stages Node and the service for it. |
+| `desktop/` | The Windows app: Tauri config, icons, splash page and the Rust side that runs the bundled service. `scripts/prepare-service.mjs` stages Node and the service for it; `scripts/make-portable.mjs` packs the portable zip. |
 
 ## How it works
 
@@ -151,11 +178,16 @@ the start of the next recording. CS2's video settings are put back after it quit
 ## Updating after a CS2 patch
 
 - **Demo won't parse**: update `@laihoe/demoparser2` (`pnpm update @laihoe/demoparser2`).
-- **Recording fails or HLAE won't start CS2**: update HLAE; it usually follows CS2 updates within a
-  few days.
+- **Recording fails or HLAE won't start CS2**: a new HLAE usually follows within a few days, and
+  Democlip installs it on its own (or **Settings → HLAE → Check for updates**).
 
 ## Credits
 
 Parsing by [demoparser2](https://github.com/LaihoE/demoparser) (MIT). Recording by
-[HLAE](https://github.com/advancedfx/advancedfx) and ffmpeg. Not affiliated with Valve. This is a
-free, non-commercial tool.
+[HLAE](https://github.com/advancedfx/advancedfx) and [FFmpeg](https://ffmpeg.org) (builds by
+[BtbN](https://github.com/BtbN/FFmpeg-Builds)), downloaded from their own releases, not bundled.
+Not affiliated with Valve. This is a free, non-commercial tool.
+
+## License
+
+[MIT](LICENSE).

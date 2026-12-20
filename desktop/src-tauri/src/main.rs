@@ -122,8 +122,10 @@ fn spawn_service(app: &AppHandle) -> Result<(), String> {
     if !node.exists() {
         return Err(format!("This build has no service at {}", dir.display()));
     }
-    let data = plain(app.path().app_data_dir().map_err(|e| e.to_string())?);
-    carry_over_old_data(&data);
+    let (data, tools) = folders(app)?;
+    if portable_dir().is_none() {
+        carry_over_old_data(&data);
+    }
     std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
     let log = File::create(log_path(app)?).map_err(|e| e.to_string())?;
     let err = log.try_clone().map_err(|e| e.to_string())?;
@@ -132,6 +134,7 @@ fn spawn_service(app: &AppHandle) -> Result<(), String> {
     cmd.args(["--max-old-space-size=8000", "src/server.ts", "--no-open"])
         .current_dir(&dir)
         .env("DEMOCLIP_DATA", &data)
+        .env("DEMOCLIP_TOOLS", &tools)
         .env("DEMOCLIP_PARENT_PID", std::process::id().to_string())
         .env_remove("DEMOCLIP_PORT")
         .stdin(Stdio::null())
@@ -156,7 +159,23 @@ fn stop_service(app: &AppHandle) {
 }
 
 fn log_path(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(plain(app.path().app_data_dir().map_err(|e| e.to_string())?).join("service.log"))
+    Ok(folders(app)?.0.join("service.log"))
+}
+
+/// The portable app has a portable.txt next to its exe and keeps everything beside it.
+fn portable_dir() -> Option<PathBuf> {
+    let dir = plain(std::env::current_exe().ok()?.parent()?.to_path_buf());
+    dir.join("portable.txt").exists().then_some(dir)
+}
+
+/// Settings/state folder and the folder HLAE is installed into.
+fn folders(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
+    if let Some(dir) = portable_dir() {
+        return Ok((dir.join("data"), dir.join("tools")));
+    }
+    let data = plain(app.path().app_data_dir().map_err(|e| e.to_string())?);
+    let tools = plain(app.path().app_local_data_dir().map_err(|e| e.to_string())?).join("tools");
+    Ok((data, tools))
 }
 
 /// The app was called CS2 Autoclip before 0.5.0: on first start, copy its settings, watch state and

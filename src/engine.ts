@@ -3,7 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { EventEmitter } from "node:events";
-import { DATA, loadConfig, type Config } from "./config.ts";
+import { DATA, loadConfig, resolveHlaeDir, type Config } from "./config.ts";
+import { hasFfmpeg, installFfmpeg, installHlae, installedVersion, latestHlae, newer, type Release } from "./hlae.ts";
 import { buildPlan } from "./plan.ts";
 import { demoMap } from "./parse.ts";
 import { cs2Running, recordPlan, readLibraryIndex, type ClipRecord } from "./record.ts";
@@ -33,7 +34,23 @@ interface WatchState {
   botFetched?: string[];
 }
 
-export type Phase = "idle" | "checking" | "planning" | "recording" | "waiting-cs2" | "stopping";
+export type Phase = "idle" | "checking" | "planning" | "recording" | "waiting-cs2" | "stopping" | "hlae";
+
+export interface HlaeStatus {
+  dir: string;
+  /** Democlip's own copy (not one the player set up). */
+  managed: boolean;
+  /** Installed version, null when HLAE isn't there. */
+  version: string | null;
+  ffmpeg: boolean;
+  /** Newest release on GitHub, once checked. */
+  latest: string | null;
+  page: string | null;
+  checkedAt: number | null;
+  /** What's being done right now ("Downloading HLAE 2.194.0: 40% of 9 MB"). */
+  busy: string | null;
+  error: string | null;
+}
 
 export interface Status {
   phase: Phase;
@@ -46,6 +63,7 @@ export interface Status {
   error: string | null;
   /** The match bot link: null when it's off. */
   bot: { ok: boolean; error: string | null; at: number } | null;
+  hlae: HlaeStatus;
 }
 
 export interface DemoInfo {
@@ -99,7 +117,82 @@ export class Engine extends EventEmitter {
     super();
     this.cfg = loadConfig();
     this.st = this.loadState();
-    this.status = { phase: "idle", watching: this.st.watching ?? false, demo: null, clip: null, queue: [], lastCheck: null, error: null, bot: null };
+    this.status = { phase: "idle", watching: this.st.watching ?? false, demo: null, clip: null, queue: [], lastCheck: null, error: null, bot: null, hlae: this.localHlae() };
+  }
+
+  private latestRelease: Release | null = null;
+  private nextHlaeCheck = Date.now() + 5_000;
+  /** Install or update asked for in the page (runs even with automatic updates off). */
+  private hlaeAsked = false;
+
+  private localHlae(prev?: HlaeStatus): HlaeStatus {
+    const { dir, managed } = resolveHlaeDir(this.cfg.record);
+    return {
+      dir,
+      managed,
+      version: installedVersion(dir),
+      ffmpeg: hasFfmpeg(dir),
+      latest: prev?.latest ?? null,
+      page: prev?.page ?? null,
+      checkedAt: prev?.checkedAt ?? null,
+      busy: null,
+      error: prev?.error ?? null,
+    };
+  }
+
+  private setHlae(patch: Partial<HlaeStatus>): void {
+    this.setStatus({ hlae: { ...this.status.hlae, ...patch } });
+  }
+
+  /** Look for a new HLAE now (the page's Check button). */
+  async checkHlae(): Promise<HlaeStatus> {
+    try {
+      this.latestRelease = await latestHlae();
+      this.setHlae({ latest: this.latestRelease.version, page: this.latestRelease.page, checkedAt: Date.now(), error: null });
+    } catch (e) {
+      this.setHlae({ checkedAt: Date.now(), error: `Couldn't check for HLAE updates: ${(e as Error).message}` });
+    }
+    this.nextHlaeCheck = Date.now() + 24 * 3_600_000;
+    this.poke();
+    return this.status.hlae;
+  }
+
+  /** Install HLAE (and ffmpeg) or update it, as soon as CS2 isn't running. */
+  askHlae(): void {
+    this.hlaeAsked = true;
+    this.poke();
+  }
+
+  /** Checks once a day; installs or updates when wanted, between jobs and never while CS2 is open. */
+  private async maintainHlae(): Promise<void> {
+    if (Date.now() >= this.nextHlaeCheck) await this.checkHlae();
+    const h = this.status.hlae;
+    const wanted = this.hlaeAsked || this.cfg.record.hlaeAutoUpdate;
+    const needHlae = !h.version || (!!this.latestRelease && h.version !== "unknown" && newer(this.latestRelease.version, h.version));
+    const needFfmpeg = !h.ffmpeg;
+    if (!wanted || (!needHlae && !needFfmpeg)) return (this.hlaeAsked = false), undefined;
+    if (cs2Running()) return; // HLAE's files are in use while CS2 runs through it; try again later.
+    this.hlaeAsked = false;
+    this.setStatus({ phase: "hlae" });
+    const progress = (busy: string) => this.setHlae({ busy });
+    try {
+      if (needHlae) {
+        const rel = this.latestRelease ?? (this.latestRelease = await latestHlae());
+        this.log(h.version ? `updating HLAE ${h.version} -> ${rel.version}` : `installing HLAE ${rel.version} in ${h.dir}`);
+        await installHlae(h.dir, rel, progress);
+      }
+      if (!hasFfmpeg(h.dir)) {
+        this.log("installing ffmpeg for HLAE");
+        await installFfmpeg(h.dir, progress);
+      }
+      this.setStatus({ hlae: { ...this.localHlae(this.status.hlae), error: null } });
+      this.log(`HLAE ${this.status.hlae.version} ready`);
+    } catch (e) {
+      this.log(`HLAE: ${(e as Error).message}`);
+      this.setStatus({ hlae: { ...this.localHlae(this.status.hlae), error: (e as Error).message } });
+      // Don't retry a failing automatic install every minute.
+      this.nextHlaeCheck = Date.now() + 3_600_000;
+    }
   }
 
   private loadState(): WatchState {
@@ -137,6 +230,7 @@ export class Engine extends EventEmitter {
     this.cfg = loadConfig();
     this.log("settings saved");
     if (!botEnabled(this.cfg)) this.setStatus({ bot: null });
+    this.setStatus({ hlae: this.localHlae(this.status.hlae) });
     this.poke();
   }
 
@@ -304,6 +398,7 @@ export class Engine extends EventEmitter {
   async run(): Promise<never> {
     let nextCheck = 0;
     for (;;) {
+      if (!this.busy) await this.maintainHlae();
       if (this.st.watching && Date.now() >= nextCheck) {
         this.setStatus({ phase: "checking" });
         if (botEnabled(this.cfg)) await this.syncBot();
@@ -334,7 +429,11 @@ export class Engine extends EventEmitter {
       this.setStatus({ phase: this.tasks.length ? "waiting-cs2" : "idle", demo: null, clip: null });
       // Sleep until the next check, a poke, or 15 s when waiting for CS2 to close.
       await new Promise<void>((resolve) => {
-        const ms = this.tasks.length ? 15_000 : this.st.watching ? Math.max(1000, nextCheck - Date.now()) : 3_600_000;
+        const ms = Math.min(
+          this.tasks.length ? 15_000 : this.st.watching ? Math.max(1000, nextCheck - Date.now()) : 3_600_000,
+          Math.max(1000, this.nextHlaeCheck - Date.now()),
+          this.hlaeAsked ? 15_000 : Infinity,
+        );
         const t = setTimeout(resolve, ms);
         this.wake = () => {
           clearTimeout(t);

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
-import { ROOT, readSettings, writeSettings, type Config } from "./config.ts";
+import { ROOT, readSettings, resolveHlaeDir, writeSettings, type Config } from "./config.ts";
 import { Engine } from "./engine.ts";
 import { botStatus } from "./bot.ts";
 import { ENCODER_LABELS, customArgsProblem, workingEncoders } from "./encode.ts";
@@ -77,11 +77,11 @@ function reveal(file: string): void {
 }
 
 function checks(cfg: Config) {
-  const hlae = cfg.record.hlaeDir || path.join(process.env.USERPROFILE ?? "", "Tools", "HLAE");
+  const { dir } = resolveHlaeDir(cfg.record);
   return {
-    hlae: fs.existsSync(path.join(hlae, "HLAE.exe")),
-    ffmpeg: fs.existsSync(path.join(hlae, "ffmpeg", "bin", "ffmpeg.exe")),
-    hlaeDir: hlae,
+    hlae: fs.existsSync(path.join(dir, "HLAE.exe")),
+    ffmpeg: fs.existsSync(ffmpegPath(cfg.record)),
+    hlaeDir: dir,
   };
 }
 
@@ -123,6 +123,11 @@ const server = http.createServer(async (req, res) => {
       if (next.record?.launchOptions?.includes('"')) return send(res, 400, { error: "Extra launch options can't contain double quotes." });
       writeSettings(next);
       engine.reloadConfig();
+      return send(res, 200, { ok: true });
+    }
+    if (route === "POST /api/hlae/check") return send(res, 200, await engine.checkHlae());
+    if (route === "POST /api/hlae/install") {
+      engine.askHlae();
       return send(res, 200, { ok: true });
     }
     if (route === "GET /api/encoders") {

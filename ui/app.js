@@ -66,6 +66,8 @@ function phaseText(s) {
       return ["wait", "Waiting for CS2 to close", `${s.queue.length} queued`];
     case "stopping":
       return ["busy", "Stopping after this clip"];
+    case "hlae":
+      return ["busy", s.hlae?.version && s.hlae?.ffmpeg ? "Updating HLAE" : "Setting up HLAE", s.hlae?.busy ?? ""];
     default:
       return [s.watching ? "on" : "", s.watching ? "Watching for new demos" : "Not watching", s.queue.length ? `${s.queue.length} queued` : ""];
   }
@@ -75,6 +77,7 @@ function renderStatus() {
   const s = state.status;
   const [dot, main, detail] = phaseText(s);
   const busy = s && ["recording", "planning", "stopping"].includes(s.phase);
+  renderBanner();
   const el = document.getElementById("status");
   fill(el, 
     h("div", { class: "phase", title: detail || "" }, h("span", { class: `dot ${dot}` }), h("strong", {}, main), detail ? h("span", {}, detail) : null),
@@ -94,18 +97,94 @@ function renderStatus() {
 
 function renderBanner() {
   const b = document.getElementById("banner");
-  const c = state.settings?.checks;
-  if (c && (!c.hlae || !c.ffmpeg)) {
-    fill(b, 
-      h(
-        "div",
-        { class: "banner" },
-        !c.hlae
-          ? ["HLAE isn't installed, so clips can't be recorded yet. Unpack ", h("a", { href: "https://github.com/advancedfx/advancedfx/releases", target: "_blank" }, "HLAE"), ` to ${c.hlaeDir}.`]
-          : [`HLAE has no ffmpeg: copy ffmpeg.exe to ${c.hlaeDir}\\ffmpeg\\bin\\.`],
-      ),
-    );
-  } else b.replaceChildren();
+  const x = state.status?.hlae;
+  if (!x || (x.version && x.ffmpeg && !x.busy)) return b.replaceChildren();
+  const missing = !x.version ? "HLAE" : !x.ffmpeg ? "ffmpeg for HLAE" : null;
+  fill(
+    b,
+    h(
+      "div",
+      { class: "banner" },
+      x.busy
+        ? `${x.busy}…`
+        : [
+            `${missing} isn't installed yet, so clips can't be recorded. `,
+            h("button", { class: "primary", onclick: () => api("POST", "/api/hlae/install").catch((e) => toast(e.message)) }, `Install ${missing}`),
+            x.error ? h("span", { class: "bad" }, ` ${x.error}`) : null,
+          ],
+    ),
+  );
+}
+
+function ago(t) {
+  const m = Math.round((Date.now() - t) / 60_000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+}
+
+function hlaeSection() {
+  const x = state.status?.hlae;
+  if (!x) return null;
+  const update = x.version && x.latest && x.version !== "unknown" && newerVersion(x.latest, x.version);
+  const install = () => api("POST", "/api/hlae/install").catch((e) => toast(e.message));
+  return h(
+    "div",
+    { class: "section" },
+    h("h3", {}, "HLAE"),
+    h("p", { class: "hint" }, "HLAE records CS2 frame by frame, and ffmpeg encodes what it records. Democlip can install both from their GitHub releases and keep HLAE up to date: CS2 updates often need a new HLAE."),
+    h(
+      "div",
+      { class: "row" },
+      x.version ? h("span", { class: "ok" }, `HLAE ${x.version}`) : h("span", { class: "missing" }, "HLAE isn't installed"),
+      h("span", { class: "note" }, x.dir),
+    ),
+    h("div", { class: "row" }, x.ffmpeg ? h("span", { class: "ok" }, "ffmpeg found") : h("span", { class: "missing" }, "ffmpeg isn't installed")),
+    h(
+      "div",
+      { class: "row" },
+      x.busy
+        ? h("span", { class: "note" }, `${x.busy}…`)
+        : [
+            !x.version || !x.ffmpeg ? h("button", { class: "primary", onclick: install }, !x.version ? "Install HLAE and ffmpeg" : "Install ffmpeg") : null,
+            update ? h("button", { class: "primary", onclick: install }, `Update to ${x.latest}`) : null,
+            h(
+              "button",
+              {
+                onclick: (e) => {
+                  e.target.disabled = true;
+                  api("POST", "/api/hlae/check").catch((err) => toast(err.message));
+                },
+              },
+              "Check for updates",
+            ),
+            h(
+              "span",
+              { class: "note" },
+              x.latest
+                ? [update ? `${x.latest} is out` : x.version ? "Up to date" : `Latest is ${x.latest}`, x.checkedAt ? ` (checked ${ago(x.checkedAt)})` : "", " · ", h("a", { href: x.page, target: "_blank" }, "release notes")]
+                : x.checkedAt
+                  ? `checked ${ago(x.checkedAt)}`
+                  : "",
+            ),
+          ],
+    ),
+    x.error ? h("div", { class: "row" }, h("span", { class: "bad" }, x.error)) : null,
+    h("div", { class: "row" }, check("record.hlaeAutoUpdate", "Keep HLAE installed and up to date"), h("span", { class: "note" }, "checks once a day; installs only while CS2 is closed and nothing is recording")),
+    !x.managed || draft.record.hlaeDir
+      ? null
+      : h("div", { class: "row" }, h("span", { class: "note" }, "Already have HLAE? Put its folder below, or unpack it to %USERPROFILE%\\Tools\\HLAE.")),
+    h("div", { class: "row" }, h("label", { class: "l" }, "HLAE folder")),
+    h("div", { class: "row" }, text("record.hlaeDir", { class: "wide", placeholder: `automatic: ${x.dir}` })),
+  );
+}
+
+function newerVersion(a, b) {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d) return d > 0;
+  }
+  return false;
 }
 
 // ---------- log ----------
@@ -492,7 +571,7 @@ function encodingRows() {
   loadEncoders();
   const r = draft.record;
   const custom = !!r.customArgs.trim();
-  const usable = encoders ?? [{ encoder: r.encoder, codecs: [r.codec], label: "Checking…" }];
+  const usable = encoders?.length ? encoders : encoders ? [{ encoder: "cpu", codecs: ["h264", "hevc"], label: "CPU (x264 / x265)" }] : [{ encoder: r.encoder, codecs: [r.codec], label: "Checking…" }];
   const current = usable.find((e) => e.encoder === r.encoder);
   return [
     h(
@@ -794,15 +873,10 @@ function renderSettings() {
           : null,
         h("div", { class: "row" }, h("label", { class: "l" }, "Frame rate"), h("select", { onchange: (e) => set("record.fps", Number(e.target.value)) }, [30, 60, 120].map((f) => h("option", { value: f, selected: draft.record.fps === f }, `${f} fps`)))),
         encodingRows(),
-        h(
-          "div",
-          { class: "row" },
-          h("label", { class: "l" }, "HLAE"),
-          checks.hlae ? h("span", { class: "ok" }, `found in ${checks.hlaeDir}`) : h("span", { class: "missing" }, `not found in ${checks.hlaeDir}`),
-        ),
 
       ),
       hudSection(),
+      hlaeSection(),
       advancedSection(),
       h(
         "div",
@@ -881,6 +955,14 @@ function connect() {
     const prev = state.status;
     state.status = JSON.parse(e.data);
     renderStatus();
+    const hp = prev?.hlae;
+    const hn = state.status.hlae;
+    if (JSON.stringify(hp) !== JSON.stringify(hn)) {
+      if (hp && hp.ffmpeg !== hn.ffmpeg) encoders = undefined;
+      // Progress text changes many times a second: only redraw Settings for the rest.
+      if (state.view === "settings" && JSON.stringify({ ...hp, busy: !!hp?.busy }) !== JSON.stringify({ ...hn, busy: !!hn.busy })) renderSettings();
+      else if (state.view === "settings") document.querySelectorAll(".section .note").forEach((n) => n.textContent.endsWith("…") && hn.busy && (n.textContent = `${hn.busy}…`));
+    }
     // Queue or job changes show up in the demo list.
     if (state.view === "demos" && (JSON.stringify(prev?.queue) !== JSON.stringify(state.status.queue) || prev?.lastCheck !== state.status.lastCheck)) loadDemos();
   });

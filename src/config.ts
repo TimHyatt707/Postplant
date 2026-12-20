@@ -12,6 +12,11 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 export const DATA = process.env.DEMOCLIP_DATA ? path.resolve(process.env.DEMOCLIP_DATA) : ROOT;
 /** The desktop app sets DEMOCLIP_DATA; it keeps clips in Videos rather than its data folder. */
 export const INSTALLED = !!process.env.DEMOCLIP_DATA;
+/**
+ * Where Democlip installs HLAE (and ffmpeg) itself: tools/ when run from source, the app's local
+ * data folder when installed, or next to the portable app.
+ */
+export const TOOLS = process.env.DEMOCLIP_TOOLS ? path.resolve(process.env.DEMOCLIP_TOOLS) : path.join(ROOT, "tools");
 export const STEAM = "C:/Program Files (x86)/Steam";
 export const CS2_DIR = path.join(STEAM, "steamapps/common/Counter-Strike Global Offensive");
 
@@ -68,8 +73,10 @@ export interface WatchOptions {
 }
 
 export interface RecordOptions {
-  /** Empty: %USERPROFILE%/Tools/HLAE. */
+  /** Empty: an HLAE in %USERPROFILE%/Tools/HLAE if there is one, else the one Democlip installs. */
   hlaeDir: string;
+  /** Install HLAE and ffmpeg when missing, and update HLAE when a new version is out. */
+  hlaeAutoUpdate: boolean;
   /** Empty: found under the default Steam library. */
   cs2Exe: string;
   netconPort: number;
@@ -140,6 +147,7 @@ const DEFAULTS: Config = {
   stitchGapSec: 8,
   record: {
     hlaeDir: "",
+    hlaeAutoUpdate: true,
     cs2Exe: "",
     netconPort: 2121,
     outDir: "clips",
@@ -242,4 +250,12 @@ export function steamAccount(): string | null {
     if (!best || (cand.recent && !best.recent) || (cand.recent === best.recent && cand.time > best.time)) best = cand;
   }
   return best?.id ?? null;
+}
+
+/** The HLAE folder to use: the one set in Settings, one already in Tools\HLAE, or Democlip's own. */
+export function resolveHlaeDir(opts: Pick<RecordOptions, "hlaeDir">): { dir: string; managed: boolean } {
+  if (opts.hlaeDir) return { dir: path.resolve(opts.hlaeDir), managed: false };
+  const own = path.join(os.homedir(), "Tools", "HLAE");
+  if (fs.existsSync(path.join(own, "HLAE.exe"))) return { dir: own, managed: false };
+  return { dir: path.join(TOOLS, "HLAE"), managed: true };
 }

@@ -195,3 +195,4 @@ details.advanced > summary::before { content: "▸"; color: var(--dim); transiti
 details.advanced[open] > summary::before { transform: rotate(90deg); }
 details.advanced > summary h3 { margin: 0; }
 input.mono { font-family: Consolas, monospace; font-size: 13px; max-width: none; }
+.banner button { margin-left: 8px; }
