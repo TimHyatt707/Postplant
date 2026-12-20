@@ -121,7 +121,12 @@ the stitch gap are recorded as separate parts and joined into one clip.
   fixed size for recording. Frame rate 30, 60 or 120.
 - **Codec and encoder**: H.264 plays everywhere; H.265 gives smaller files at the same quality.
   CPU (x264/x265) or an AMD, NVIDIA or Intel GPU's encoder; only the ones that work on this PC are
-  offered. One quality scale for all of them.
+  offered. **Size control**: constant quality (CRF, one quality scale for all encoders; size
+  follows the action) or a target bitrate (predictable size). Audio bitrate 96–320 kbps.
+- **File size estimate**: per minute and for a typical clip. Exact for a target bitrate; for CRF
+  it's scaled from your own clips recorded with the same encoder (each clip's size and settings are
+  kept in `clips.json`), or a rough guess from typical CS2 footage until there are some. HLAE
+  records at a constant frame rate, so stitched clips are covered the same way.
 - **On screen in clips**: HUD, radar, kill feed, crosshair, weapon, teammate names, target name,
   x-ray outlines, FPS/ping and the demo playback bar, each on or off, with presets *As in game*,
   *Kill feed only* and *Clean*. The kill feed can keep kills up for the whole clip and show only

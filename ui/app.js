@@ -568,6 +568,49 @@ function qualityLabel(q) {
 }
 
 const AUDIO_KBPS = [96, 128, 160, 192, 256, 320];
+const VIDEO_MBPS = [4, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100, 130, 160];
+const nearestIndex = (list, v) => list.reduce((best, x, i) => (Math.abs(x - v) < Math.abs(list[best] - v) ? i : best), 0);
+
+/** File size estimate for the settings being edited, fetched when they change. */
+let estimate = { key: null, value: null };
+function sizeEstimateRow() {
+  const r = draft.record;
+  const key = JSON.stringify([r.codec, r.encoder, r.rateMode, r.crf, r.videoKbps, r.audioKbps, r.customArgs, r.resolution, r.width, r.height, r.fps]);
+  if (estimate.key !== key) {
+    estimate = { key, value: estimate.value };
+    api("POST", "/api/estimate", { record: r })
+      .then((v) => {
+        if (estimate.key !== key) return;
+        estimate.value = v;
+        const el = document.getElementById("size-estimate");
+        if (el) el.replaceWith(sizeEstimateRow());
+      })
+      .catch(() => {});
+  }
+  const v = estimate.value;
+  const mb = (kbps, s) => {
+    const m = (kbps * s) / 8 / 1000;
+    return m >= 1000 ? `${(m / 1000).toFixed(1)} GB` : `${m < 10 ? m.toFixed(1) : Math.round(m)} MB`;
+  };
+  let body;
+  if (!v) body = h("span", { class: "note" }, "Estimating…");
+  else if (v.kbps == null) body = h("span", { class: "note" }, "No estimate for these custom options until a clip is recorded with them.");
+  else {
+    const clipLen = Math.round(v.avgSeconds ?? 15);
+    const basis =
+      v.basis === "exact"
+        ? "from the bitrate; actual size stays close to it"
+        : v.basis === "clips"
+          ? `from ${plural(v.clips, "of your clips", "of your clips")} with this encoder, scaled to these settings`
+          : "a rough guess from typical CS2 footage; it gets better once you've recorded a few clips";
+    body = [
+      h("b", {}, `≈ ${mb(v.kbps, 60)} per minute`),
+      h("span", {}, ` · ≈ ${mb(v.kbps, clipLen)} for a ${clipLen} s clip`),
+      h("span", { class: "note" }, ` (${v.width}×${v.height}, ${basis})`),
+    ];
+  }
+  return h("div", { class: "row", id: "size-estimate" }, h("label", { class: "l" }, "File size"), body);
+}
 
 function encodingRows() {
   loadEncoders();
@@ -604,16 +647,40 @@ function encodingRows() {
     ),
     h(
       "div",
-      { class: "row quality" },
-      h("label", { class: "l" }, "Quality"),
-      h("span", { class: "note" }, "Smaller files"),
-      h("input", { type: "range", min: 14, max: 30, value: 44 - r.crf, disabled: custom, oninput: (e) => {
-        r.crf = 44 - Number(e.target.value);
-        e.target.parentElement.querySelector(".qval").textContent = `${qualityLabel(r.crf)} (${r.crf})`;
-      }, onchange: () => renderSettings() }),
-      h("span", { class: "note" }, "Better quality"),
-      h("b", { class: "qval" }, `${qualityLabel(r.crf)} (${r.crf})`),
+      { class: "row" },
+      h("label", { class: "l" }, "Size control"),
+      h(
+        "select",
+        { disabled: custom, onchange: (e) => set("record.rateMode", e.target.value) },
+        h("option", { value: "crf", selected: r.rateMode !== "bitrate" }, "Constant quality (CRF): size follows the action"),
+        h("option", { value: "bitrate", selected: r.rateMode === "bitrate" }, "Target bitrate: predictable size"),
+      ),
     ),
+    r.rateMode === "bitrate"
+      ? h(
+          "div",
+          { class: "row quality" },
+          h("label", { class: "l" }, "Video bitrate"),
+          h("span", { class: "note" }, "Smaller files"),
+          h("input", { type: "range", min: 0, max: VIDEO_MBPS.length - 1, value: nearestIndex(VIDEO_MBPS, r.videoKbps / 1000), disabled: custom, oninput: (e) => {
+            r.videoKbps = VIDEO_MBPS[Number(e.target.value)] * 1000;
+            e.target.parentElement.querySelector(".qval").textContent = `${VIDEO_MBPS[Number(e.target.value)]} Mbps`;
+          }, onchange: () => renderSettings() }),
+          h("span", { class: "note" }, "Better quality"),
+          h("b", { class: "qval" }, `${r.videoKbps / 1000} Mbps`),
+        )
+      : h(
+          "div",
+          { class: "row quality" },
+          h("label", { class: "l" }, "Quality"),
+          h("span", { class: "note" }, "Smaller files"),
+          h("input", { type: "range", min: 14, max: 30, value: 44 - r.crf, disabled: custom, oninput: (e) => {
+            r.crf = 44 - Number(e.target.value);
+            e.target.parentElement.querySelector(".qval").textContent = `${qualityLabel(r.crf)} (${r.crf})`;
+          }, onchange: () => renderSettings() }),
+          h("span", { class: "note" }, "Better quality"),
+          h("b", { class: "qval" }, `${qualityLabel(r.crf)} (${r.crf})`),
+        ),
     custom ? h("div", { class: "row" }, h("span", { class: "note" }, "Your custom ffmpeg options (Advanced) are used instead of these.")) : null,
     h(
       "div",
@@ -627,6 +694,7 @@ function encodingRows() {
       h("span", { class: "note" }, "Better quality"),
       h("b", { class: "qval" }, `${r.audioKbps ?? 192} kbps`),
     ),
+    sizeEstimateRow(),
   ];
 }
 

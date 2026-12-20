@@ -6,8 +6,8 @@ import { execFile, spawn } from "node:child_process";
 import { ROOT, readSettings, resolveHlaeDir, writeSettings, type Config } from "./config.ts";
 import { Engine } from "./engine.ts";
 import { botStatus } from "./bot.ts";
-import { ENCODER_LABELS, customArgsProblem, workingEncoders } from "./encode.ts";
-import { ffmpegPath } from "./record.ts";
+import { ENCODER_LABELS, customArgsProblem, estimateSize, workingEncoders } from "./encode.ts";
+import { encodeInfo, ffmpegPath } from "./record.ts";
 
 const PORT = Number(process.env.DEMOCLIP_PORT ?? 8740);
 const UI = path.join(ROOT, "ui");
@@ -196,6 +196,16 @@ const server = http.createServer(async (req, res) => {
       } catch (e) {
         return send(res, 200, { ok: false, error: (e as Error).message });
       }
+    }
+    if (route === "POST /api/estimate") {
+      const { record } = await body<{ record: Config["record"] }>(req);
+      const now = encodeInfo({ ...engine.cfg.record, ...record }, engine.cfg.linkedSteamId);
+      const past = engine
+        .library()
+        .filter((c) => c.enc && c.bytes)
+        .slice(0, 200)
+        .map((c) => ({ enc: c.enc!, bytes: c.bytes!, seconds: c.seconds }));
+      return send(res, 200, { ...estimateSize(now, past), width: now.width, height: now.height });
     }
     if (route === "POST /api/hlae/check") return send(res, 200, await engine.checkHlae());
     if (route === "POST /api/hlae/install") {

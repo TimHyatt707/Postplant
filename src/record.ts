@@ -6,7 +6,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { CS2_DIR, DATA, STEAM, type HudOptions, type RecordOptions, resolveHlaeDir } from "./config.ts";
 import type { Clip } from "./highlights.ts";
 import { NetCon, sleep } from "./netcon.ts";
-import { customArgsProblem, videoArgs } from "./encode.ts";
+import { customArgsProblem, videoArgs, type EncodeInfo } from "./encode.ts";
 import { demoPlayedAt } from "./parse.ts";
 
 const DEFAULT_CS2 = path.join(CS2_DIR, "game/bin/win64/cs2.exe");
@@ -282,6 +282,42 @@ export interface ClipRecord {
   demoTime: number;
   seconds: number;
   recordedAt: number;
+  /** File size and what it was encoded with (clips recorded from 0.8.0 on), for size estimates. */
+  bytes?: number;
+  enc?: EncodeInfo;
+}
+
+/** The resolution CS2 runs at for this account (its cs2_video.txt), else the first one found. */
+export function gameResolution(steamid?: string): { width: number; height: number } | null {
+  const files = videoConfigs();
+  if (steamid && /^\d{17}$/.test(steamid)) {
+    const account = String(BigInt(steamid) - 76561197960265728n);
+    files.sort((a, b) => Number(b.includes(`${path.sep}${account}${path.sep}`)) - Number(a.includes(`${path.sep}${account}${path.sep}`)));
+  }
+  for (const f of files) {
+    const t = fs.readFileSync(f, "utf8");
+    const w = Number(/"setting\.defaultres"\s+"(\d+)"/.exec(t)?.[1]);
+    const h = Number(/"setting\.defaultresheight"\s+"(\d+)"/.exec(t)?.[1]);
+    if (w && h) return { width: w, height: h };
+  }
+  return null;
+}
+
+/** The encode settings a recording uses now. */
+export function encodeInfo(opts: RecordOptions, steamid?: string): EncodeInfo {
+  const res = opts.resolution === "fixed" ? { width: opts.width, height: opts.height } : (gameResolution(steamid) ?? { width: 1920, height: 1080 });
+  return {
+    codec: opts.codec,
+    encoder: opts.encoder,
+    rateMode: opts.rateMode,
+    crf: opts.crf,
+    videoKbps: opts.videoKbps,
+    audioKbps: opts.audioKbps || 192,
+    customArgs: opts.customArgs,
+    width: res.width,
+    height: res.height,
+    fps: opts.fps,
+  };
 }
 
 export interface RecordHooks {
@@ -459,6 +495,8 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
         demoTime,
         seconds: clip.parts.reduce((s, p) => s + (p.endTick - p.startTick) / plan.tickRate, 0),
         recordedAt: Date.now(),
+        bytes: fs.statSync(out).size,
+        enc: encodeInfo(opts, clip.steamid),
       });
       log(`  -> ${out}`);
     }

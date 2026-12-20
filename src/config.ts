@@ -162,6 +162,10 @@ export interface RecordOptions {
   codec: "h264" | "hevc";
   /** AAC audio bitrate in kbps. */
   audioKbps: number;
+  /** "crf": constant quality (size varies with the action); "bitrate": a target average bitrate. */
+  rateMode: "crf" | "bitrate";
+  /** Target video bitrate in kbps, for rateMode "bitrate". */
+  videoKbps: number;
   /** "cpu" (x264/x265) or a GPU's encoder: "amf" (AMD), "nvenc" (NVIDIA), "qsv" (Intel). */
   encoder: "cpu" | "amf" | "nvenc" | "qsv";
   /** Advanced: ffmpeg video options used instead of codec/encoder/quality (the output file is added). */
@@ -226,6 +230,8 @@ const DEFAULTS: Config = {
     crf: 20,
     codec: "h264",
     audioKbps: 192,
+    rateMode: "crf",
+    videoKbps: 30_000,
     encoder: "cpu",
     customArgs: "",
     launchOptions: "",
