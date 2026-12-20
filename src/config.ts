@@ -33,6 +33,28 @@ export interface Config {
   padAfterSec: number;
   /** Kills in one highlight further apart than this become separate parts, stitched together. */
   stitchGapSec: number;
+  record: RecordOptions;
+}
+
+export interface RecordOptions {
+  /** Empty: %USERPROFILE%/Tools/HLAE. */
+  hlaeDir: string;
+  /** Empty: found under the default Steam library. */
+  cs2Exe: string;
+  netconPort: number;
+  outDir: string;
+  /**
+   * "game": record at the player's own in-game resolution and aspect ratio (4:3 stretched, low res...).
+   * "fixed": switch CS2 to width x height for the recording (their settings are put back afterwards).
+   */
+  resolution: "game" | "fixed";
+  width: number;
+  height: number;
+  fps: number;
+  /** x264 quality, lower = better and bigger. */
+  crf: number;
+  /** Hide the demo playback bar. */
+  hideDemoUi: boolean;
 }
 
 const DEFAULTS: Config = {
@@ -52,11 +74,24 @@ const DEFAULTS: Config = {
   padBeforeSec: 4,
   padAfterSec: 2,
   stitchGapSec: 8,
+  record: {
+    hlaeDir: "",
+    cs2Exe: "",
+    netconPort: 2121,
+    outDir: "clips",
+    resolution: "game",
+    width: 1920,
+    height: 1080,
+    fps: 60,
+    crf: 20,
+    hideDemoUi: true,
+  },
 };
 
 export function loadConfig(file = path.join(ROOT, "config.json")): Config {
   const raw = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Config>) : {};
-  const cfg: Config = { ...DEFAULTS, ...raw, include: { ...DEFAULTS.include, ...raw.include } };
+  const cfg: Config = { ...DEFAULTS, ...raw, include: { ...DEFAULTS.include, ...raw.include }, record: { ...DEFAULTS.record, ...raw.record } };
+  cfg.record.outDir = path.resolve(ROOT, cfg.record.outDir);
   cfg.viewerDir = path.resolve(ROOT, cfg.viewerDir);
   cfg.botStateFile = path.resolve(ROOT, cfg.botStateFile);
   if (!cfg.linkedSteamId) cfg.linkedSteamId = botLinkedAccounts(cfg)[0] ?? "";

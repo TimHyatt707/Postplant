@@ -23,3 +23,22 @@ Highlights, per round:
 Smaller moments inside a multikill or clutch become tags of that clip. Moments further apart than
 `stitchGapSec` become separate parts of one clip, to be stitched together when recorded.
 Parsed demos are cached in `cache/`.
+
+## Record clips (Windows)
+
+Needs CS2, Steam running, and [HLAE](https://github.com/advancedfx/advancedfx/releases) unpacked
+to `%USERPROFILE%\Tools\HLAE` (or set `record.hlaeDir`), with an `ffmpeg.exe` copied to
+`HLAE\ffmpeg\bin\`.
+
+    pnpm record path/to/match.dem [same options as plan] [--max N] [--round N]
+
+It starts CS2 through HLAE with `-insecure` (VAC off for that session only) and a remote console
+port, plays the demo, follows the player of each clip and records it with HLAE. Each part is
+recorded with sound and the parts are joined into one MP4 under `clips/<demo>/`. CS2's video
+settings are backed up first and put back after it closes.
+
+`record.resolution`: `"game"` records at your own in-game resolution and aspect ratio (4:3
+stretched and so on); `"fixed"` switches to `record.width` x `record.height` for the recording.
+
+CS2 doesn't need focus while it records. If CS2 is already running with HLAE on the console
+port, it is reused and left open.

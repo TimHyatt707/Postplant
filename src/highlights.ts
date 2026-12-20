@@ -14,6 +14,8 @@ export interface Clip {
   id: string;
   steamid: string;
   player: string;
+  /** What `spec_player` takes to follow this player in the demo (slot + 1); 0 if unknown. */
+  spec: number;
   /** True for the linked account. */
   linked: boolean;
   round: number;
@@ -189,7 +191,7 @@ export function buildParts(ticks: number[], r: Round, tickRate: number, cfg: Con
   return joined;
 }
 
-export function findClips(replay: Replay, cfg: Config): Clip[] {
+export function findClips(replay: Replay, cfg: Config, slots: Record<number, Record<string, number>> = {}): Clip[] {
   const linkedIdx = replay.players.findIndex((pl) => pl.steamid === cfg.linkedSteamId);
   const subjects = cfg.clipOthers || linkedIdx < 0 ? replay.players.map((_, i) => i) : [linkedIdx];
   const clips: Clip[] = [];
@@ -205,6 +207,7 @@ export function findClips(replay: Replay, cfg: Config): Clip[] {
           id,
           steamid: pl.steamid,
           player: pl.name,
+          spec: (slots[r.number]?.[pl.steamid] ?? -1) + 1,
           linked: p === linkedIdx,
           round: r.number,
           kinds,

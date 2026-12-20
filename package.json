@@ -6,7 +6,9 @@
   "description": "Finds highlights in CS2 demos and records them as in-game video clips.",
   "scripts": {
     "plan": "node --max-old-space-size=8000 --import tsx src/cli.ts plan",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "con": "node --import tsx src/console.ts",
+    "record": "node --max-old-space-size=8000 --import tsx src/cli.ts record"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

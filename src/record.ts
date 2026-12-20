@@ -1,0 +1,280 @@
+// Records planned clips as in-game video: CS2 through HLAE, driven over its remote console.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn, execFileSync } from "node:child_process";
+import type { RecordOptions } from "./config.ts";
+import type { Clip } from "./highlights.ts";
+import { NetCon, sleep } from "./netcon.ts";
+
+const STEAM = "C:/Program Files (x86)/Steam";
+const DEFAULT_CS2 = path.join(STEAM, "steamapps/common/Counter-Strike Global Offensive/game/bin/win64/cs2.exe");
+
+export interface PlanFile {
+  demo: string;
+  map: string;
+  tickRate: number;
+  clips: Clip[];
+}
+
+type Log = (s: string) => void;
+
+function hlaeDir(opts: RecordOptions): string {
+  return opts.hlaeDir || path.join(os.homedir(), "Tools", "HLAE");
+}
+
+/** The game's csgo folder (demos must be played from inside it). */
+function csgoDir(cs2Exe: string): string {
+  return path.resolve(path.dirname(cs2Exe), "../../csgo");
+}
+
+/** Every CS2 video settings file, so they can be put back after the game changes them. */
+function videoConfigs(): string[] {
+  const root = path.join(STEAM, "userdata");
+  if (!fs.existsSync(root)) return [];
+  return fs
+    .readdirSync(root)
+    .map((id) => path.join(root, id, "730/local/cfg/cs2_video.txt"))
+    .filter((f) => fs.existsSync(f));
+}
+
+function backupVideoConfigs(): Map<string, Buffer> {
+  return new Map(videoConfigs().map((f) => [f, fs.readFileSync(f)]));
+}
+
+function restoreVideoConfigs(saved: Map<string, Buffer>, log: Log): void {
+  for (const [f, data] of saved) {
+    if (!fs.existsSync(f) || !fs.readFileSync(f).equals(data)) {
+      fs.writeFileSync(f, data);
+      log(`restored ${f}`);
+    }
+  }
+}
+
+function cs2Running(): boolean {
+  try {
+    return execFileSync("tasklist", ["/FI", "IMAGENAME eq cs2.exe", "/NH"], { encoding: "utf8" }).includes("cs2.exe");
+  } catch {
+    return false;
+  }
+}
+
+function launch(opts: RecordOptions, cs2Exe: string, log: Log): void {
+  const dir = hlaeDir(opts);
+  const args = ["-steam", "-insecure", "-novid", "-console", `-netconport ${opts.netconPort}`];
+  if (opts.resolution === "fixed") args.push("-fullscreen", `-w ${opts.width}`, `-h ${opts.height}`);
+  log(`launching CS2 through HLAE (${opts.resolution === "fixed" ? `${opts.width}x${opts.height}` : "your game resolution"})`);
+  // HLAE parses its own command line, so the inner quotes have to survive as written.
+  const cmd = [
+    "-customLoader",
+    "-noGui",
+    "-autoStart",
+    "-hookDllPath",
+    `"${path.join(dir, "x64", "AfxHookSource2.dll")}"`,
+    "-programPath",
+    `"${cs2Exe}"`,
+    "-cmdLine",
+    `"${args.join(" ")}"`,
+  ].join(" ");
+  spawn(`"${path.join(dir, "HLAE.exe")}" ${cmd}`, { shell: true, detached: true, stdio: "ignore", windowsHide: true }).unref();
+}
+
+/** Sends a command and waits until the console has run it (an echo after it comes back). */
+async function run(con: NetCon, cmd: string, timeoutMs = 10_000): Promise<void> {
+  const tag = `AUTOCLIP_ACK_${Math.random().toString(36).slice(2, 8)}`;
+  const done = con.waitFor(new RegExp(tag), timeoutMs);
+  con.send(cmd);
+  con.send(`echo ${tag}`);
+  await done;
+}
+
+/** Reads a cvar's current value ("name = value" in the console). */
+async function getCvar(con: NetCon, name: string): Promise<string | null> {
+  const line = con.waitFor(new RegExp(`^${name} = `), 5000).catch(() => null);
+  con.send(name);
+  const l = await line;
+  return l ? l.slice(name.length + 3).trim() : null;
+}
+
+async function waitForGame(con: NetCon, log: Log): Promise<void> {
+  await con.connect(240_000);
+  // The port opens before the console takes commands: retry until an echo comes back.
+  for (let i = 0; ; i++) {
+    try {
+      await run(con, "echo ready", 3000);
+      break;
+    } catch {
+      if (i > 60) throw new Error("CS2 console never answered");
+    }
+  }
+  log("CS2 console connected");
+}
+
+function quote(s: string): string {
+  return `"${s.replace(/"/g, "'")}"`;
+}
+
+function ffmpegPath(opts: RecordOptions): string {
+  return path.join(hlaeDir(opts), "ffmpeg", "bin", "ffmpeg.exe");
+}
+
+/** Newest take folder HLAE made under the record path. */
+function newestTake(recordPath: string, after: Set<string>): string | null {
+  if (!fs.existsSync(recordPath)) return null;
+  const takes = fs.readdirSync(recordPath).filter((d) => d.startsWith("take") && !after.has(d));
+  takes.sort();
+  return takes.length ? path.join(recordPath, takes.at(-1)!) : null;
+}
+
+function findFile(dir: string, re: RegExp): string | null {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      const f = findFile(p, re);
+      if (f) return f;
+    } else if (re.test(e.name)) return p;
+  }
+  return null;
+}
+
+function ffmpeg(opts: RecordOptions, args: string[]): void {
+  execFileSync(ffmpegPath(opts), ["-y", "-hide_banner", "-loglevel", "error", ...args], { stdio: "inherit" });
+}
+
+/** Video + WAV of one take -> an MP4 part. */
+function muxTake(opts: RecordOptions, take: string, out: string): void {
+  const video = findFile(take, /\.mp4$/);
+  if (!video) throw new Error(`no video in ${take}`);
+  const wav = findFile(take, /\.wav$/);
+  if (wav) ffmpeg(opts, ["-i", video, "-i", wav, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", out]);
+  else fs.copyFileSync(video, out);
+}
+
+/** Joins parts end to end (same encoding, so no re-encode). */
+function stitch(opts: RecordOptions, parts: string[], out: string): void {
+  if (parts.length === 1) {
+    fs.copyFileSync(parts[0]!, out);
+    return;
+  }
+  const list = out + ".txt";
+  fs.writeFileSync(list, parts.map((p) => `file '${p.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`).join("\n"));
+  ffmpeg(opts, ["-f", "concat", "-safe", "0", "-i", list, "-c", "copy", out]);
+  fs.rmSync(list);
+}
+
+function safeName(s: string): string {
+  return s.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log = console.log): Promise<string[]> {
+  const cs2Exe = opts.cs2Exe || DEFAULT_CS2;
+  if (!fs.existsSync(path.join(hlaeDir(opts), "HLAE.exe"))) throw new Error(`HLAE not found in ${hlaeDir(opts)}`);
+  if (!fs.existsSync(ffmpegPath(opts))) throw new Error(`HLAE has no ffmpeg at ${ffmpegPath(opts)}`);
+  if (!plan.clips.length) return [];
+
+  const con = new NetCon(opts.netconPort);
+  const saved = backupVideoConfigs();
+  // Reuse a CS2 that is already listening on our console port (handy while developing); otherwise start one.
+  let launched = false;
+  try {
+    await con.connect(1500);
+    log("using the CS2 that is already running");
+    await run(con, "echo ready", 5000);
+  } catch {
+    if (cs2Running()) throw new Error("CS2 is running without HLAE's console port: close it first");
+    launch(opts, cs2Exe, log);
+    launched = true;
+    await waitForGame(con, log);
+  }
+
+  // The demo has to be inside the game's csgo folder; copy it in if it isn't.
+  const csgo = csgoDir(cs2Exe);
+  let demoRel = path.relative(csgo, plan.demo);
+  let tempDemo: string | null = null;
+  if (demoRel.startsWith("..") || path.isAbsolute(demoRel)) {
+    tempDemo = path.join(csgo, "replays", "autoclip", path.basename(plan.demo));
+    fs.mkdirSync(path.dirname(tempDemo), { recursive: true });
+    fs.copyFileSync(plan.demo, tempDemo);
+    demoRel = path.relative(csgo, tempDemo);
+  }
+
+  const demoBase = path.basename(plan.demo).replace(/\.dem(\.bz2)?$/, "");
+  const outDir = path.join(opts.outDir, demoBase);
+  const rawDir = path.join(outDir, "raw");
+  fs.mkdirSync(rawDir, { recursive: true });
+  const written: string[] = [];
+  // Saved player settings we change while recording, put back at the end.
+  const restoreCvars = new Map<string, string>();
+  try {
+    const xray = await getCvar(con, "spec_show_xray");
+    if (xray !== null && xray !== "0") restoreCvars.set("spec_show_xray", xray);
+    // The playback bar setting is read when a demo loads.
+    if (opts.hideDemoUi) await run(con, "demo_ui_mode 0");
+    log(`loading ${demoRel}`);
+    const loaded = con.waitFor(/Demo Skipping finished|received full update/i, 180_000);
+    con.send(`playdemo ${quote(demoRel.replace(/\.dem$/, ""))}`);
+    await loaded;
+    await sleep(3000);
+
+    const setup = [
+      "demo_pause",
+      "engine_no_focus_sleep 0",
+      "spec_show_xray 0",
+      `mirv_streams record name ${quote(rawDir)}`,
+      "mirv_streams record screen enabled 1",
+      `mirv_streams settings add ffmpeg autoclip "-c:v libx264 -pix_fmt yuv420p -preset veryfast -crf ${opts.crf} {QUOTE}{AFX_OUTPUT_FILE}{QUOTE}"`,
+      "mirv_streams record screen settings autoclip",
+      "mirv_streams record startMovieWav 1",
+      `mirv_streams record fps ${opts.fps}`,
+    ].filter(Boolean);
+    for (const c of setup) await run(con, c);
+
+    const preroll = 2 * plan.tickRate;
+    for (const [ci, clip] of plan.clips.entries()) {
+      log(`[${ci + 1}/${plan.clips.length}] ${clip.title}`);
+      const parts: string[] = [];
+      for (const [pi, part] of clip.parts.entries()) {
+        const seen = new Set(fs.existsSync(rawDir) ? fs.readdirSync(rawDir) : []);
+        const endTag = `AUTOCLIP_END_${ci}_${pi}`;
+        // By slot: spec_player by name fails for names with spaces or dots.
+        const spec = clip.spec > 0 ? `spec_player ${clip.spec}` : `spec_player ${quote(clip.player)}`;
+        for (const c of [
+          "mirv_cmd clear",
+          `mirv_cmd addAtTick ${part.startTick - 32} ${spec}`,
+          `mirv_cmd addAtTick ${part.startTick} mirv_streams record start`,
+          `mirv_cmd addAtTick ${part.endTick} mirv_streams record end`,
+          `mirv_cmd addAtTick ${part.endTick} echo ${endTag}`,
+        ])
+          await run(con, c);
+        const ended = con.waitFor(new RegExp(endTag), 300_000 + ((part.endTick - part.startTick) / plan.tickRate) * 4000);
+        con.send(`demo_gototick ${Math.max(0, part.startTick - preroll)}`);
+        con.send("demo_resume");
+        await sleep(1500);
+        con.send(spec);
+        await ended;
+        con.send("demo_pause");
+        await sleep(2500); // let HLAE's ffmpeg finish the file
+        const take = newestTake(rawDir, seen);
+        if (!take) throw new Error("recording made no take folder");
+        const partFile = path.join(rawDir, `${clip.id}-part${pi}.mp4`);
+        muxTake(opts, take, partFile);
+        parts.push(partFile);
+      }
+      const out = path.join(outDir, safeName(`${clip.title}.mp4`));
+      stitch(opts, parts, out);
+      written.push(out);
+      log(`  -> ${out}`);
+    }
+  } finally {
+    con.send("mirv_cmd clear");
+    for (const [name, value] of restoreCvars) con.send(`${name} ${value}`);
+    if (launched) {
+      con.send("quit");
+      for (let i = 0; i < 60 && cs2Running(); i++) await sleep(1000);
+      restoreVideoConfigs(saved, log);
+    }
+    con.close();
+    if (tempDemo) fs.rmSync(tempDemo, { force: true });
+  }
+  return written;
+}
