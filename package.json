@@ -1,0 +1,16 @@
+{
+  "name": "cs2-autoclip",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Finds highlights in CS2 demos and records them as in-game video clips.",
+  "scripts": {
+    "plan": "node --max-old-space-size=8000 --import tsx src/cli.ts plan",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "viewerDir": "../cs2-2d-viewer",
+  "linkedSteamId": "",
+  "clipOthers": false,
+  "include": {
+    "multiKills": true,
+    "minMultiKill": 3,
+    "clutches": true,
+    "minClutch": 2,
+    "specialKills": true,
+    "allKills": false,
+    "lowlights": false
+  },
+  "padBeforeSec": 4,
+  "padAfterSec": 2,
+  "stitchGapSec": 8,
+  "botStateFile": "../cs2-2d-viewer/match-bot/data/state.json"
+}
