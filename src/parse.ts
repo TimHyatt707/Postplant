@@ -1,91 +1,170 @@
-// Demo -> Replay, using the 2D viewer's parser (its WASM build of demoparser2) and replay format.
-// Parsed replays are cached next to the project so planning again is instant.
+// Demo -> the small match model the highlight finder needs, read with demoparser2 (MIT).
+// Results are cached in cache/ as JSON, keyed by the demo's name, size and date.
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { ROOT } from "./config.ts";
-import type { Replay } from "./replay-types.ts";
 
-interface ViewerModules {
-  init: (opts: { module_or_path: Uint8Array }) => Promise<unknown>;
-  wasm: unknown;
-  buildReplay: (wasm: unknown, demo: Uint8Array, opts: { source?: string; onStage?: (s: string) => void }) => Replay;
-  encodeReplay: (r: Replay) => ArrayBuffer | Uint8Array;
-  decodeReplay: (b: ArrayBuffer) => Replay;
-}
-
-async function loadViewer(viewerDir: string): Promise<ViewerModules> {
-  const p = (rel: string) => pathToFileURL(path.join(viewerDir, rel)).href;
-  const wasmJs = await import(p("packages/parser/wasm/cs2v_parser_wasm.js"));
-  const build = await import(p("packages/parser/src/build-replay.ts"));
-  const format = await import(p("packages/replay-format/src/index.ts"));
-  await wasmJs.default({ module_or_path: fs.readFileSync(path.join(viewerDir, "packages/parser/wasm/cs2v_parser_wasm_bg.wasm")) });
-  return { init: wasmJs.default, wasm: wasmJs, buildReplay: build.buildReplay, encodeReplay: format.encodeReplay, decodeReplay: format.decodeReplay };
-}
-
-function cacheKey(demoPath: string, parserRev: string): string {
-  const st = fs.statSync(demoPath);
-  return createHash("sha1").update(`${path.basename(demoPath)}|${st.size}|${st.mtimeMs}|${parserRev}`).digest("hex").slice(0, 16);
-}
-
-/** Per round (by number): steamid -> the game's player slot at that round's start. */
-export type SlotTable = Record<number, Record<string, number>>;
-
-export interface ParsedDemo {
-  replay: Replay;
-  slots: SlotTable;
-}
-
-type Wasm = {
-  decompressBz2(b: Uint8Array): Uint8Array;
-  parseTicks(b: Uint8Array, props: string[], ticks: Int32Array): { steamid: string[]; user_id: number[]; tick: number[] };
+const require = createRequire(import.meta.url);
+const dp = require("@laihoe/demoparser2") as {
+  parseHeader(file: string): Record<string, string>;
+  parseEvents(file: string, events: string[], playerProps?: string[], otherProps?: string[]): Record<string, unknown>[];
+  parseTicks(file: string, props: string[], ticks?: number[]): Record<string, unknown>[];
 };
 
-/** Player slots ("user_id", what spec_player takes minus one) at each round's start. */
-function readSlots(wasm: Wasm, demo: Uint8Array, replay: Replay): SlotTable {
-  const ticks = replay.rounds.map((r) => Math.max(r.freezeEndTick, r.startTick));
-  const cols = wasm.parseTicks(demo, ["user_id"], new Int32Array(ticks));
-  const out: SlotTable = {};
-  for (let i = 0; i < cols.tick.length; i++) {
-    const round = replay.rounds[ticks.indexOf(cols.tick[i]!)];
-    if (!round) continue;
-    (out[round.number] ??= {})[cols.steamid[i]!] = cols.user_id[i]!;
-  }
-  return out;
+export const TEAM_T = 2;
+export const TEAM_CT = 3;
+/** Bump when the model changes, so old cache files are parsed again. */
+const MODEL_VERSION = 1;
+
+export interface Player {
+  steamid: string;
+  name: string;
 }
 
-export async function parseDemo(demoPath: string, viewerDir: string, log: (s: string) => void = () => {}): Promise<ParsedDemo> {
-  const rev = fs.readFileSync(path.join(viewerDir, "packages/parser/wasm/DEMOPARSER_REV"), "utf8").trim();
-  const base = path.join(ROOT, "cache", cacheKey(demoPath, rev));
-  const cacheFile = `${base}.cs2r`;
-  const slotsFile = `${base}.slots.json`;
-  const viewer = await loadViewer(viewerDir);
-  const wasm = viewer.wasm as Wasm;
-  let demo: Uint8Array | null = null;
-  const readDemo = () => {
-    if (!demo) {
-      demo = new Uint8Array(fs.readFileSync(demoPath));
-      if (demoPath.endsWith(".bz2")) demo = wasm.decompressBz2(demo);
+export interface Kill {
+  tick: number;
+  /** Null for the world (falls, bomb). */
+  attacker: string | null;
+  victim: string;
+  attackerTeam: number;
+  victimTeam: number;
+  weapon: string;
+  headshot: boolean;
+  wallbang: boolean;
+  throughSmoke: boolean;
+  noscope: boolean;
+  attackerBlind: boolean;
+  /** Seconds of flash the victim had left. */
+  victimFlash: number;
+}
+
+export interface Round {
+  number: number;
+  startTick: number;
+  freezeEndTick: number;
+  /** round_end tick, or -1 if the demo stops before it. */
+  endTick: number;
+  /** Last tick of the round (the next round's start, or the end of the demo). */
+  lastTick: number;
+  winner: number;
+  reason: string;
+  kills: Kill[];
+  defuses: { tick: number; steamid: string }[];
+  /** At the end of freeze time: team, alive, and the game's player slot (spec_player takes slot + 1). */
+  teams: Record<string, number>;
+  alive: string[];
+  slots: Record<string, number>;
+}
+
+export interface Match {
+  version: number;
+  map: string;
+  tickRate: number;
+  source: string;
+  players: Player[];
+  rounds: Round[];
+}
+
+const num = (v: unknown) => (typeof v === "number" ? v : Number(v ?? 0));
+const str = (v: unknown) => (v == null ? "" : String(v));
+const teamOf = (v: unknown) => (v === "T" ? TEAM_T : v === "CT" ? TEAM_CT : num(v));
+
+function cacheFile(demoPath: string): string {
+  const st = fs.statSync(demoPath);
+  const key = createHash("sha1").update(`${path.basename(demoPath)}|${st.size}|${st.mtimeMs}|${MODEL_VERSION}`).digest("hex").slice(0, 16);
+  return path.join(ROOT, "cache", `${key}.match.json`);
+}
+
+export function readMatch(demoPath: string): Match {
+  const header = dp.parseHeader(demoPath);
+  const events = dp.parseEvents(demoPath, ["round_start", "round_freeze_end", "round_end", "player_death", "bomb_defused"], ["team_num", "flash_duration"]);
+  events.sort((a, b) => num(a.tick) - num(b.tick));
+  const of = (name: string) => events.filter((e) => e.event_name === name);
+  const lastTick = events.length ? num(events.at(-1)!.tick) : 0;
+
+  // A round runs from one round_start to the next.
+  const starts = of("round_start");
+  const rounds: Round[] = [];
+  for (const [i, s] of starts.entries()) {
+    const start = num(s.tick);
+    const next = i + 1 < starts.length ? num(starts[i + 1]!.tick) : lastTick + 1;
+    const inRound = (e: Record<string, unknown>) => num(e.tick) >= start && num(e.tick) < next;
+    const freeze = of("round_freeze_end").find(inRound);
+    const end = of("round_end").find(inRound);
+    rounds.push({
+      number: 0,
+      startTick: start,
+      freezeEndTick: freeze ? num(freeze.tick) : start,
+      endTick: end ? num(end.tick) : -1,
+      lastTick: next - 1,
+      winner: end ? teamOf(end.winner) : 0,
+      reason: end ? str(end.reason) : "",
+      kills: of("player_death")
+        .filter(inRound)
+        .map((k) => ({
+          tick: num(k.tick),
+          attacker: k.attacker_steamid ? str(k.attacker_steamid) : null,
+          victim: str(k.user_steamid),
+          attackerTeam: num(k.attacker_team_num),
+          victimTeam: num(k.user_team_num),
+          weapon: str(k.weapon),
+          headshot: Boolean(k.headshot),
+          wallbang: num(k.penetrated) > 0,
+          throughSmoke: Boolean(k.thrusmoke),
+          noscope: Boolean(k.noscope),
+          attackerBlind: Boolean(k.attackerblind),
+          victimFlash: num(k.user_flash_duration),
+        })),
+      defuses: of("bomb_defused")
+        .filter(inRound)
+        .map((d) => ({ tick: num(d.tick), steamid: str(d.user_steamid) })),
+      teams: {},
+      alive: [],
+      slots: {},
+    });
+  }
+  // Only rounds that were played (freeze time ended or someone died), numbered in order.
+  const played = rounds.filter((r) => r.freezeEndTick > r.startTick || r.kills.length);
+  played.forEach((r, i) => (r.number = i + 1));
+
+  // Teams, alive and slots at each freeze end.
+  const ticks = played.map((r) => r.freezeEndTick);
+  const players = new Map<string, string>();
+  if (ticks.length) {
+    for (const row of dp.parseTicks(demoPath, ["team_num", "is_alive", "user_id"], ticks)) {
+      const r = played[ticks.indexOf(num(row.tick))];
+      const id = str(row.steamid);
+      if (!r || !id || id === "0") continue;
+      const team = num(row.team_num);
+      if (team !== TEAM_T && team !== TEAM_CT) continue;
+      r.teams[id] = team;
+      r.slots[id] = num(row.user_id);
+      if (row.is_alive) r.alive.push(id);
+      players.set(id, str(row.name));
     }
-    return demo;
+  }
+  return {
+    version: MODEL_VERSION,
+    map: str(header.map_name),
+    tickRate: 64,
+    source: path.basename(demoPath),
+    players: [...players].map(([steamid, name]) => ({ steamid, name })),
+    rounds: played,
   };
-  let replay: Replay;
-  if (fs.existsSync(cacheFile)) {
-    log(`cached replay ${path.basename(cacheFile)}`);
-    replay = viewer.decodeReplay(new Uint8Array(fs.readFileSync(cacheFile)).buffer);
-  } else {
-    const t0 = performance.now();
-    replay = viewer.buildReplay(viewer.wasm, readDemo(), { source: path.basename(demoPath), onStage: (s) => log(`  ${s}`) });
-    log(`parsed in ${((performance.now() - t0) / 1000).toFixed(1)}s`);
-    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-    fs.writeFileSync(cacheFile, new Uint8Array(viewer.encodeReplay(replay)));
+}
+
+export function parseDemo(demoPath: string, log: (s: string) => void = () => {}): Match {
+  const file = cacheFile(demoPath);
+  if (fs.existsSync(file)) {
+    const m = JSON.parse(fs.readFileSync(file, "utf8")) as Match;
+    if (m.version === MODEL_VERSION) return m;
   }
-  let slots: SlotTable;
-  if (fs.existsSync(slotsFile)) slots = JSON.parse(fs.readFileSync(slotsFile, "utf8")) as SlotTable;
-  else {
-    slots = readSlots(wasm, readDemo(), replay);
-    fs.writeFileSync(slotsFile, JSON.stringify(slots));
-  }
-  return { replay, slots };
+  const t0 = performance.now();
+  const match = readMatch(demoPath);
+  log(`parsed ${match.source} in ${((performance.now() - t0) / 1000).toFixed(1)}s`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(match));
+  return match;
 }

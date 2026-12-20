@@ -3,12 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
-import type { RecordOptions } from "./config.ts";
+import { CS2_DIR, STEAM, type RecordOptions } from "./config.ts";
 import type { Clip } from "./highlights.ts";
 import { NetCon, sleep } from "./netcon.ts";
 
-const STEAM = "C:/Program Files (x86)/Steam";
-const DEFAULT_CS2 = path.join(STEAM, "steamapps/common/Counter-Strike Global Offensive/game/bin/win64/cs2.exe");
+const DEFAULT_CS2 = path.join(CS2_DIR, "game/bin/win64/cs2.exe");
 
 export interface PlanFile {
   demo: string;

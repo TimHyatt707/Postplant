@@ -48,11 +48,11 @@ if (!demo || !fs.existsSync(demo)) {
   process.exit(1);
 }
 
-const built = await buildPlan(demo, cfg, { max, round: onlyRound }, (s) => console.error(s));
-const { replay, clips } = built;
-const tr = replay.meta.tickRate;
-const linked = replay.players.find((p) => p.steamid === cfg.linkedSteamId);
-console.log(`${replay.meta.map}, ${replay.rounds.length} rounds, focus: ${linked ? linked.name : "everyone (linked account not in this demo)"}`);
+const built = buildPlan(demo, cfg, { max, round: onlyRound }, (s) => console.error(s));
+const { match, clips } = built;
+const tr = match.tickRate;
+const linked = match.players.find((p) => p.steamid === cfg.linkedSteamId);
+console.log(`${match.map}, ${match.rounds.length} rounds, focus: ${linked ? linked.name : "everyone (linked account not in this demo)"}`);
 for (const c of clips) {
   const secs = c.parts.reduce((s, p) => s + (p.endTick - p.startTick) / tr, 0);
   const parts = c.parts.length > 1 ? ` [${c.parts.length} parts stitched]` : "";

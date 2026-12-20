@@ -1,5 +1,4 @@
 {
-  "viewerDir": "../cs2-2d-viewer",
   "linkedSteamId": "",
   "clipOthers": false,
   "include": {
@@ -14,7 +13,6 @@
   "padBeforeSec": 4,
   "padAfterSec": 2,
   "stitchGapSec": 8,
-  "botStateFile": "../cs2-2d-viewer/match-bot/data/state.json",
   "record": {
     "resolution": "game",
     "width": 1920,
@@ -23,12 +21,8 @@
     "crf": 20
   },
   "watch": {
-    "botUrl": "",
-    "botToken": "",
     "folders": [],
-    "pollMinutes": 5,
-    "clipAllFollowed": false,
-    "maxClipsPerMatch": 0,
-    "deleteDownloadedDemos": true
+    "pollMinutes": 2,
+    "maxClipsPerMatch": 0
   }
 }
