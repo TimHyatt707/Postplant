@@ -1,4 +1,4 @@
-// CS2 Autoclip desktop app: runs the clipper's local service (bundled Node + src/) and shows its
+// CS2 Democlip desktop app: runs the clipper's local service (bundled Node + src/) and shows its
 // page in a window. Closing the window keeps it in the tray so folder watching carries on; Quit in
 // the tray menu stops the service.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -57,12 +57,12 @@ fn main() {
 }
 
 fn tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Open CS2 Autoclip", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open CS2 Democlip", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit])?;
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().cloned().expect("app icon"))
-        .tooltip("CS2 Autoclip")
+        .tooltip("CS2 Democlip")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id.as_ref() {
@@ -90,13 +90,13 @@ fn show(app: &AppHandle) {
 /// Starts the service unless one is already answering, waits for it, then opens its page.
 fn start(app: &AppHandle) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("no window")?;
-    if !is_autoclip() {
+    if !is_democlip() {
         if port_open() {
-            return Err(format!("Another program is using port {PORT}. Close it and start CS2 Autoclip again."));
+            return Err(format!("Another program is using port {PORT}. Close it and start CS2 Democlip again."));
         }
         spawn_service(app)?;
         let until = Instant::now() + Duration::from_secs(30);
-        while !is_autoclip() {
+        while !is_democlip() {
             if Instant::now() > until {
                 return Err(format!("The service didn't start. Its log: {}", log_path(app)?.display()));
             }
@@ -123,6 +123,7 @@ fn spawn_service(app: &AppHandle) -> Result<(), String> {
         return Err(format!("This build has no service at {}", dir.display()));
     }
     let data = plain(app.path().app_data_dir().map_err(|e| e.to_string())?);
+    carry_over_old_data(&data);
     std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
     let log = File::create(log_path(app)?).map_err(|e| e.to_string())?;
     let err = log.try_clone().map_err(|e| e.to_string())?;
@@ -130,9 +131,9 @@ fn spawn_service(app: &AppHandle) -> Result<(), String> {
     let mut cmd = Command::new(&node);
     cmd.args(["--max-old-space-size=8000", "src/server.ts", "--no-open"])
         .current_dir(&dir)
-        .env("AUTOCLIP_DATA", &data)
-        .env("AUTOCLIP_PARENT_PID", std::process::id().to_string())
-        .env_remove("AUTOCLIP_PORT")
+        .env("DEMOCLIP_DATA", &data)
+        .env("DEMOCLIP_PARENT_PID", std::process::id().to_string())
+        .env_remove("DEMOCLIP_PORT")
         .stdin(Stdio::null())
         .stdout(log)
         .stderr(err);
@@ -158,12 +159,37 @@ fn log_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(plain(app.path().app_data_dir().map_err(|e| e.to_string())?).join("service.log"))
 }
 
+/// The app was called CS2 Autoclip before 0.5.0: on first start, copy its settings, watch state and
+/// cache over so nothing is lost. The old folder is left as it was.
+fn carry_over_old_data(data: &Path) {
+    let Some(old) = data.parent().map(|p| p.join("com.cs2tools.autoclip")) else { return };
+    if data.exists() || !old.join("config.json").exists() {
+        return;
+    }
+    fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            let target = to.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                copy(&entry.path(), &target)?;
+            } else if entry.file_name() != "service.log" {
+                std::fs::copy(entry.path(), target)?;
+            }
+        }
+        Ok(())
+    }
+    if copy(&old, data).is_err() {
+        let _ = std::fs::remove_dir_all(data);
+    }
+}
+
 fn port_open() -> bool {
     TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], PORT)), Duration::from_millis(300)).is_ok()
 }
 
 /// True when the clipper's service answers on the port (ours or one started from source).
-fn is_autoclip() -> bool {
+fn is_democlip() -> bool {
     let Ok(mut s) = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], PORT)), Duration::from_millis(300)) else {
         return false;
     };

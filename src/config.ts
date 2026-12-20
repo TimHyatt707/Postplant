@@ -9,9 +9,9 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
  * Where settings, watch state and the parse cache go: the project folder when run from source,
  * the app's data folder (set by the desktop app) when installed.
  */
-export const DATA = process.env.AUTOCLIP_DATA ? path.resolve(process.env.AUTOCLIP_DATA) : ROOT;
-/** The desktop app sets AUTOCLIP_DATA; it keeps clips in Videos rather than its data folder. */
-export const INSTALLED = !!process.env.AUTOCLIP_DATA;
+export const DATA = process.env.DEMOCLIP_DATA ? path.resolve(process.env.DEMOCLIP_DATA) : ROOT;
+/** The desktop app sets DEMOCLIP_DATA; it keeps clips in Videos rather than its data folder. */
+export const INSTALLED = !!process.env.DEMOCLIP_DATA;
 export const STEAM = "C:/Program Files (x86)/Steam";
 export const CS2_DIR = path.join(STEAM, "steamapps/common/Counter-Strike Global Offensive");
 
@@ -185,7 +185,11 @@ export const CONFIG_FILE = path.join(DATA, "config.json");
 
 /** Where "clips" (the default clips folder) points. */
 export function defaultClipsDir(): string {
-  return INSTALLED ? path.join(os.homedir(), "Videos", "CS2 Autoclip") : path.join(ROOT, "clips");
+  if (!INSTALLED) return path.join(ROOT, "clips");
+  // Before 0.5.0 the app was CS2 Autoclip: keep using its clips folder if that's where clips are.
+  const dir = path.join(os.homedir(), "Videos", "CS2 Democlip");
+  const old = path.join(os.homedir(), "Videos", "CS2 Autoclip");
+  return !fs.existsSync(dir) && fs.existsSync(old) ? old : dir;
 }
 
 /** The settings as written in config.json, with defaults filled in (paths not resolved). */

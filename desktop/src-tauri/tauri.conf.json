@@ -1,16 +1,16 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "CS2 Autoclip",
-  "mainBinaryName": "cs2-autoclip",
-  "version": "0.4.0",
-  "identifier": "com.cs2tools.autoclip",
+  "productName": "CS2 Democlip",
+  "mainBinaryName": "cs2-democlip",
+  "version": "0.5.0",
+  "identifier": "com.cs2tools.democlip",
   "build": {
     "frontendDist": "../splash"
   },
   "app": {
     "windows": [
       {
-        "title": "CS2 Autoclip",
+        "title": "CS2 Democlip",
         "width": 1280,
         "height": 860,
         "minWidth": 760,

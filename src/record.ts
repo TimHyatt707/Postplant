@@ -82,7 +82,7 @@ function launch(opts: RecordOptions, cs2Exe: string, log: Log): void {
 
 /** Sends a command and waits until the console has run it (an echo after it comes back). */
 async function run(con: NetCon, cmd: string, timeoutMs = 10_000): Promise<void> {
-  const tag = `AUTOCLIP_ACK_${Math.random().toString(36).slice(2, 8)}`;
+  const tag = `DEMOCLIP_ACK_${Math.random().toString(36).slice(2, 8)}`;
   const done = con.waitFor(new RegExp(tag), timeoutMs);
   con.send(cmd);
   con.send(`echo ${tag}`);
@@ -328,7 +328,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
   let demoRel = path.relative(csgo, plan.demo);
   let tempDemo: string | null = null;
   if (demoRel.startsWith("..") || path.isAbsolute(demoRel)) {
-    tempDemo = path.join(csgo, "replays", "autoclip", path.basename(plan.demo));
+    tempDemo = path.join(csgo, "replays", "democlip", path.basename(plan.demo));
     fs.mkdirSync(path.dirname(tempDemo), { recursive: true });
     fs.copyFileSync(plan.demo, tempDemo);
     demoRel = path.relative(csgo, tempDemo);
@@ -337,7 +337,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
   const demoBase = path.basename(plan.demo).replace(/\.dem(\.bz2)?$/, "");
   const perMatch = opts.subfolderPerMatch !== false;
   const outDir = perMatch ? path.join(opts.outDir, demoBase) : opts.outDir;
-  const rawDir = perMatch ? path.join(outDir, "raw") : path.join(outDir, ".autoclip-raw", demoBase);
+  const rawDir = perMatch ? path.join(outDir, "raw") : path.join(outDir, ".democlip-raw", demoBase);
   // Without match folders, names carry the match so clips from different games don't collide.
   const demoTime = fs.existsSync(plan.demo) ? fs.statSync(plan.demo).mtimeMs : Date.now();
   const prefix = perMatch ? "" : `${matchStamp(demoTime)} ${mapLabel(plan.map)} `;
@@ -378,8 +378,8 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
       "engine_no_focus_sleep 0",
       `mirv_streams record name ${quote(rawDir)}`,
       "mirv_streams record screen enabled 1",
-      `mirv_streams settings add ffmpeg autoclip "${videoArgs(opts)} {QUOTE}{AFX_OUTPUT_FILE}{QUOTE}"`,
-      "mirv_streams record screen settings autoclip",
+      `mirv_streams settings add ffmpeg democlip "${videoArgs(opts)} {QUOTE}{AFX_OUTPUT_FILE}{QUOTE}"`,
+      "mirv_streams record screen settings democlip",
       "mirv_streams record startMovieWav 1",
       `mirv_streams record fps ${opts.fps}`,
     ].filter(Boolean);
@@ -405,7 +405,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
       }
       for (const [pi, part] of clip.parts.entries()) {
         const seen = new Set(fs.existsSync(rawDir) ? fs.readdirSync(rawDir) : []);
-        const endTag = `AUTOCLIP_END_${ci}_${pi}`;
+        const endTag = `DEMOCLIP_END_${ci}_${pi}`;
         // By slot: spec_player by name fails for names with spaces or dots.
         const spec = clip.spec > 0 ? `spec_player ${clip.spec}` : `spec_player ${quote(clip.player)}`;
         for (const c of [
@@ -473,7 +473,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
     con.close();
     if (tempDemo) fs.rmSync(tempDemo, { force: true });
     if (fs.existsSync(rawDir) && !fs.readdirSync(rawDir).length) fs.rmdirSync(rawDir);
-    const rawRoot = path.join(opts.outDir, ".autoclip-raw");
+    const rawRoot = path.join(opts.outDir, ".democlip-raw");
     if (!perMatch && fs.existsSync(rawRoot) && !fs.readdirSync(rawRoot).length) fs.rmdirSync(rawRoot);
   }
   return written;

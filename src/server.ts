@@ -9,7 +9,7 @@ import { botStatus } from "./bot.ts";
 import { ENCODER_LABELS, customArgsProblem, workingEncoders } from "./encode.ts";
 import { ffmpegPath } from "./record.ts";
 
-const PORT = Number(process.env.AUTOCLIP_PORT ?? 8740);
+const PORT = Number(process.env.DEMOCLIP_PORT ?? 8740);
 const UI = path.join(ROOT, "ui");
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -90,7 +90,7 @@ const server = http.createServer(async (req, res) => {
     // Only this PC's browser: no other site (DNS rebinding) and no cross-site form posts.
     const host = (req.headers.host ?? "").replace(/:\d+$/, "");
     if (host !== "127.0.0.1" && host !== "localhost") return send(res, 403, { error: "forbidden" });
-    if (req.method !== "GET" && req.headers["x-autoclip"] !== "1") return send(res, 403, { error: "forbidden" });
+    if (req.method !== "GET" && req.headers["x-democlip"] !== "1") return send(res, 403, { error: "forbidden" });
 
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
     const route = `${req.method} ${url.pathname}`;
@@ -224,7 +224,7 @@ server.on("error", (e: NodeJS.ErrnoException) => {
 });
 
 // Started by the desktop app: stop when the app is gone (closed, crashed or killed).
-const parent = Number(process.env.AUTOCLIP_PARENT_PID ?? 0);
+const parent = Number(process.env.DEMOCLIP_PARENT_PID ?? 0);
 if (parent) {
   setInterval(() => {
     try {
@@ -238,7 +238,7 @@ if (parent) {
 
 server.listen(PORT, "127.0.0.1", () => {
   const url = `http://127.0.0.1:${PORT}`;
-  engine.log(`cs2-autoclip on ${url}`);
+  engine.log(`cs2-democlip on ${url}`);
   if (!process.argv.includes("--no-open")) spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore" }).unref();
   void engine.run();
 });

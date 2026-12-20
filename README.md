@@ -1,125 +1,161 @@
-# cs2-autoclip
+# CS2 Democlip
 
-Watches your CS2 demo folders, finds the highlights in each new demo and records them as in-game
-video clips (CS2 + HLAE), from the player's own view, with sound. Windows only (recording needs
-CS2 and HLAE). Demos are read with [demoparser2](https://github.com/LaihoE/demoparser) (MIT).
+Turn CS2 demos into highlight clips. A companion app to the CS2 2D Replay Viewer: it watches the
+same demo folders, finds the highlights in each new demo (multi-kills, clutches, special kills) and
+records them as real in-game video from the player's own view, with sound, through CS2 and
+[HLAE](https://github.com/advancedfx/advancedfx). Windows only, because HLAE is.
 
-## Setup
+There's a **Windows app** (`desktop/`) with its own window and tray icon that watches your folders
+in the background, and the same page runs from source in your browser. Clips are made for the
+linked account (the one last logged in to Steam on this PC), and optionally for other players.
 
-- CS2 and Steam.
-- [HLAE](https://github.com/advancedfx/advancedfx/releases) unpacked to `%USERPROFILE%\Tools\HLAE`
-  (or set `record.hlaeDir`), with an `ffmpeg.exe` copied to `HLAE\ffmpeg\bin\`.
-- Node 22+ and pnpm, then `pnpm install` and `copy config.example.json config.json`.
+## Run it
 
-Clips focus on the account last logged in to Steam on this PC; set `linkedSteamId` to pick another.
+Needs CS2 and Steam, [HLAE](https://github.com/advancedfx/advancedfx/releases) unpacked to
+`%USERPROFILE%\Tools\HLAE` (or set **Settings → HLAE**) with an `ffmpeg.exe` in `HLAE\ffmpeg\bin\`,
+and Node 22.18+ with pnpm.
 
-## The app
+```sh
+pnpm install
+pnpm start        # http://127.0.0.1:8740 (or double-click start.cmd)
+pnpm typecheck
+```
 
-    pnpm start
+The page only answers this PC. Closing the browser tab doesn't stop it; close its console window.
 
-(or double-click `start.cmd`) runs the clipper on this PC and opens it in your browser at
-<http://127.0.0.1:8740>. Closing the browser tab doesn't stop it; close its console window to stop.
+- **Clips**: everything recorded, by match and player; filter by kind or to your own clips, show
+  a clip in its folder or delete it.
+- **Demos**: the demos in your folders with map and status. **Highlights…** lists every highlight
+  in a demo to pick and record; **Auto-clip** records the best ones as the watcher would.
+  **Open another demo…** works for a demo anywhere.
+- **Settings**: highlights, recording, what shows on screen, clips folder, match bot.
+- **Watch** (top right): clip new demos as they show up. **Stop** ends the run after the current
+  clip.
 
-- **Clips**: everything recorded, by match, with a player; filter by kind or to only your clips,
-  show a clip in its folder or delete it.
-- **Demos**: the demos in your folders with their map and status. **Highlights…** lists every
-  highlight in a demo to pick from and record; **Auto-clip** records the best ones as the watcher
-  would. **Open another demo…** works for a demo anywhere.
-- **Settings**: everything in `config.json`, with a folder picker.
-- **Watch** (top right): clip new demos as they show up. The bar shows what it is doing and
-  **Stop** ends the run after the current clip.
+Plan or record one demo from the command line:
 
-The page only answers this PC (127.0.0.1).
+```sh
+pnpm plan path\to\match.dem [--all-kills] [--lowlights] [--others] [--player <steamid64>] [--max N] [--round N] [--out plan.json]
+pnpm record path\to\match.dem [same options]
+pnpm watch [--backlog N]      # watch the folders without the page
+pnpm con "<command>"          # send a console command to a running CS2 (debugging)
+```
 
-## Match bot
+## Windows app
 
-Optional (Settings → Match bot): give the address and BOT_TOKEN of the match bot the CS2 2D viewer
-sets up (on another computer, or the viewer's built-in one at http://127.0.0.1:8731). While Watch
-is on, matches the bot downloads that were played after Watch was turned on are fetched into
-`bot-demos` (next to the settings) and clipped like any other demo. **Test** checks the address
-and token before saving. Fetched demos are deleted once clipped unless you untick that; the bot
-keeps its own copy either way.
+A [Tauri 2](https://v2.tauri.app) shell around the same page. It ships its own Node, so it needs
+nothing else installed besides CS2 and HLAE. Closing the window keeps it in the tray, watching;
+**Quit** in the tray menu stops it.
 
-## Encoding
+Build it yourself (needs Rust, the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+and Node 22.18+; `node.exe` is copied from the Node doing the build):
 
-Settings → Recording picks the codec (H.264 plays everywhere; H.265 gives smaller files at the same
-quality), the encoder (CPU x264/x265, or an AMD, NVIDIA or Intel GPU's; only the ones that work on
-this PC are offered) and the quality (one scale for every encoder). Under Advanced, your own ffmpeg
-video options can replace all three (no double quotes: write `{QUOTE}`; the output file is added),
-and extra CS2 launch options are added when the clipper starts CS2. Slow ffmpeg settings are fine:
-the clipper waits for the encoder to finish each take.
+```sh
+cd desktop
+pnpm install
+pnpm build        # installer in desktop/src-tauri/target/release/bundle/nsis
+```
 
-## Desktop app
+The installed app keeps its settings, watch state and parse cache in
+`%APPDATA%\com.cs2tools.democlip` (with the service's `service.log`) and its clips in
+`Videos\CS2 Democlip` unless you pick another folder. Run from source, all of that stays in the
+project folder. If the clipper is already running from source, the app shows that one instead of
+starting its own. Settings from CS2 Autoclip (this app's name before 0.5.0) are carried over.
 
-The Windows app (Tauri) wraps the same page in its own window with a tray icon. It ships its own
-Node, so it runs without Node or pnpm installed. Closing the window keeps it in the tray, watching
-folders; **Quit** in the tray menu stops it.
+## Match bot: clip your matchmaking demos automatically
 
-    cd desktop
-    pnpm install
-    pnpm build
+The CS2 2D Replay Viewer's match bot downloads every new Premier and competitive demo. Point
+**Settings → Match bot** at it (the viewer's built-in bot at `http://127.0.0.1:8731`, or one on a
+server) with its `BOT_TOKEN`, and **Test** it. While Watch is on, matches the bot downloads after
+Watch was turned on are fetched into `bot-demos` next to the settings and clipped like any other
+demo. Fetched demos are deleted once clipped unless you untick that; the bot keeps its own copy.
 
-needs Rust and Node 22.18+ (the service runs on Node's type stripping, and `node.exe` is copied
-from the Node doing the build). The installer lands in
-`desktop/src-tauri/target/release/bundle/nsis/`.
-
-The installed app keeps its settings, watch state and parse cache in `%APPDATA%\com.cs2tools.autoclip`
-(the service's log is `service.log` there) and its clips in `Videos\CS2 Autoclip` unless you pick
-another folder. Run from source, all of that stays in the project folder as before. If the clipper
-is already running from source when the app starts, the app shows that one instead of starting its own.
-
-## Watch folders
-
-Every `watch.pollMinutes` it looks for new `.dem` files in each folder of `watch.folders` and its
-`replays` subfolder (as the CS2 2D viewer does). Without folders it watches CS2's own folder, where
-demos downloaded in the game end up. `pnpm watch [--backlog N]` does the same without the app.
-
-- Demos already there when watching starts are skipped (use Auto-clip or Highlights… for those).
-- It never starts CS2 while CS2 is open (you playing): it waits until it closes.
-- A demo changed in the last minute is left until it has finished downloading or copying.
-- A demo that fails is retried on the next checks, up to 3 times. Progress is kept in
-  `watch-state.json`.
-- `watch.maxClipsPerMatch` keeps only the best N clips of each demo.
-
-## One demo by hand
-
-    pnpm plan path\to\match.dem [--all-kills] [--lowlights] [--others] [--player <steamid64>] [--max N] [--round N] [--out plan.json]
-    pnpm record path\to\match.dem [same options]
-
-`plan` lists the clips; `record` records them.
+The viewer's built-in bot already saves to `Documents\CS2 Match Demos`, so watching that folder
+works too, without a token.
 
 ## Highlights
 
-Per round, for the linked account (all players with `clipOthers` / `--others`):
+Per round, for the linked account (every player with **Clip other players** / `--others`):
 
-- **multikill**: `minMultiKill`+ kills (default 3)
-- **clutch**: last alive against `minClutch`+ enemies (default 2), round won
-- **special**: wallbang, through smoke, noscope, while blind, knife, zeus
-- **kill**: every kill (off by default, `include.allKills`)
-- **lowlight**: team kill, suicide/fall, bomb, died blind, knifed, tased (off by default, `include.lowlights`)
+| Kind | What counts |
+| --- | --- |
+| Multi-kill | `minMultiKill`+ kills in a round (default 3) |
+| Clutch | last alive against `minClutch`+ enemies (default 2), round won |
+| Special | wallbang, through smoke, noscope, while blind, knife, zeus |
+| Kill | every kill (off by default) |
+| Lowlight | team kill, suicide or fall, bomb, died blind, knifed, tased (off by default) |
 
-Smaller moments inside a multikill or clutch become tags of that clip. Moments further apart than
-`stitchGapSec` are recorded as separate parts and joined into one clip.
+Smaller moments inside a multi-kill or clutch become tags of that clip. Moments further apart than
+the stitch gap are recorded as separate parts and joined into one clip.
 
 ## Recording
 
-CS2 is started through HLAE with `-insecure` (VAC off for that session only) and a remote console
-port; the recorder plays the demo, follows each clip's player, records each part and joins them
-into one MP4 under `clips\<demo>\`, listed in that folder's `clips.json`.
+- **Resolution**: your own in-game resolution and aspect ratio (4:3 stretched and so on), or a
+  fixed size for recording. Frame rate 30, 60 or 120.
+- **Codec and encoder**: H.264 plays everywhere; H.265 gives smaller files at the same quality.
+  CPU (x264/x265) or an AMD, NVIDIA or Intel GPU's encoder; only the ones that work on this PC are
+  offered. One quality scale for all of them.
+- **On screen in clips**: HUD, radar, kill feed, crosshair, weapon, teammate names, target name,
+  x-ray outlines, FPS/ping and the demo playback bar, each on or off, with presets *As in game*,
+  *Kill feed only* and *Clean*. The kill feed can keep kills up for the whole clip and show only
+  the clipped player's kills, outlined as theirs.
+- **Clips folder**: anywhere, with a subfolder per match or all clips in one folder with the date
+  and map in their names. Each folder's `clips.json` lists its clips.
+- **Advanced**: your own ffmpeg video options instead of codec, encoder and quality (no double
+  quotes: write `{QUOTE}`; the output file is added), and extra CS2 launch options.
 
-**On screen in clips** (Settings) picks what of CS2's screen shows: HUD (scoreboard bar, health,
-money, weapon list), radar, kill feed (optionally with kills that stay up for the whole clip, and
-only the clipped player's kills, via HLAE's `mirv_deathmsg`), crosshair, weapon, teammate names, target name, x-ray
-outlines, FPS/ping (with the TrueView notice and build info) and the demo playback bar, with
-presets *As in game*, *Kill feed only* and *Clean*. These are console settings, changed only
-through the console and set back the same way before CS2 quits: CS2 saves its settings on quit
-and Steam Cloud syncs some of them (the crosshair), so editing the files afterwards would be undone
-by the cloud. If a recording is cut off, the values still to set back are kept in
-`cs2-settings-to-restore.json` and set back at the start of the next recording.
-CS2's video settings are put back after it quits.
+## Watch folders
 
-- `record.resolution`: `"game"` records at your own in-game resolution and aspect ratio (4:3
-  stretched and so on); `"fixed"` switches to `record.width` x `record.height` for the recording.
-- `record.crf`: quality (lower = better, bigger files); `record.fps`: frame rate.
-- If CS2 is already running with HLAE on the console port (`record.netconPort`), it is reused and
-  left open. `pnpm con "<command>"` sends a console command to it, for debugging.
+Every few minutes it looks for new `.dem` files in each watched folder and its `replays`
+subfolder, as the viewer does. Without folders it watches CS2's own folder, where demos downloaded
+in the game end up.
+
+- Demos already there when watching starts are skipped (use Auto-clip or Highlights… for those).
+- It never starts CS2 while you're playing: it waits until CS2 closes.
+- A demo changed in the last minute is left until it has finished downloading or copying.
+- A demo that fails is retried up to 3 times. Progress is kept in `watch-state.json`.
+- **Max clips per match** keeps only the best N clips of each demo.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `src/parse.ts` | Reads a demo with [demoparser2](https://github.com/LaihoE/demoparser): rounds, kills, players, positions. Results are cached in `cache/`. |
+| `src/highlights.ts`, `src/plan.ts` | Finds the highlights per round and turns them into clips: start and end ticks, parts to stitch, names and tags. |
+| `src/record.ts` | Starts or reuses CS2 through HLAE, plays the demo over the remote console, records each part and joins them with ffmpeg. |
+| `src/encode.ts` | ffmpeg options for each codec and encoder, and which encoders work on this PC. |
+| `src/netcon.ts`, `src/console.ts` | CS2's remote console (`-netconport`). |
+| `src/engine.ts` | The watcher and job queue: folders, watch state, clip library. |
+| `src/bot.ts` | Fetching demos from the match bot. |
+| `src/server.ts`, `ui/` | The local service on 127.0.0.1:8740 and the page (plain JS, no build step). |
+| `src/config.ts` | Settings (`config.json`), defaults and where data lives. |
+| `desktop/` | The Windows app: Tauri config, icons, splash page and the Rust side that runs the bundled service. `scripts/prepare-service.mjs` stages Node and the service for it. |
+
+## How it works
+
+1. demoparser2 reads the demo's game events (rounds, kills, deaths, bomb) and player state, and
+   the highlight finder scores each round for the linked account (or every player).
+2. Each highlight becomes a clip: a few seconds before the first moment to a few after the last,
+   split into parts where moments are further apart than the stitch gap.
+3. CS2 starts through HLAE with `-insecure` (VAC off for that session only) and a remote console
+   port. The recorder plays the demo, jumps to each part, follows the player and has HLAE record
+   it frame by frame, so clips are smooth whatever the PC's speed.
+4. ffmpeg adds the sound and joins the parts into one MP4.
+
+What shows on screen is set with console settings, changed only through the console and set back
+the same way before CS2 quits. CS2 saves its settings on quit and Steam Cloud syncs some of them
+(the crosshair), so editing the files afterwards would be undone by the cloud. If a recording is
+cut off, the values still to set back are kept in `cs2-settings-to-restore.json` and set back at
+the start of the next recording. CS2's video settings are put back after it quits.
+
+## Updating after a CS2 patch
+
+- **Demo won't parse**: update `@laihoe/demoparser2` (`pnpm update @laihoe/demoparser2`).
+- **Recording fails or HLAE won't start CS2**: update HLAE; it usually follows CS2 updates within a
+  few days.
+
+## Credits
+
+Parsing by [demoparser2](https://github.com/LaihoE/demoparser) (MIT). Recording by
+[HLAE](https://github.com/advancedfx/advancedfx) and ffmpeg. Not affiliated with Valve. This is a
+free, non-commercial tool.

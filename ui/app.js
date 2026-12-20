@@ -1,4 +1,4 @@
-// CS2 Autoclip UI: plain JS, talks to the local service (src/server.ts).
+// CS2 Democlip UI: plain JS, talks to the local service (src/server.ts).
 
 // ---------- helpers ----------
 function h(tag, attrs = {}, ...kids) {
@@ -22,7 +22,7 @@ function fill(el, ...kids) {
 async function api(method, url, data) {
   const res = await fetch(url, {
     method,
-    headers: method === "GET" ? {} : { "content-type": "application/json", "x-autoclip": "1" },
+    headers: method === "GET" ? {} : { "content-type": "application/json", "x-democlip": "1" },
     body: data === undefined ? undefined : JSON.stringify(data),
   });
   const out = await res.json().catch(() => ({}));
@@ -558,7 +558,7 @@ function advancedSection() {
         : h("span", { class: "note" }, "Video options passed to HLAE's ffmpeg, replacing codec, encoder and quality. The output file is added; audio is added afterwards as AAC."),
     ),
     h("div", { class: "row" }, h("label", { class: "l" }, "Extra CS2 launch options")),
-    h("div", { class: "row" }, text("record.launchOptions", { class: "wide mono", placeholder: "-threads 8 +exec autoclip.cfg" })),
+    h("div", { class: "row" }, text("record.launchOptions", { class: "wide mono", placeholder: "-threads 8 +exec democlip.cfg" })),
     h(
       "div",
       { class: "row" },

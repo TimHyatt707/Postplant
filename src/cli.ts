@@ -1,4 +1,4 @@
-// cs2-autoclip watch | plan|record <demo> [--all-kills] [--lowlights] [--others] [--player <steamid64>] [--out plan.json] [--max N] [--round N]
+// cs2-democlip watch | plan|record <demo> [--all-kills] [--lowlights] [--others] [--player <steamid64>] [--out plan.json] [--max N] [--round N]
 import fs from "node:fs";
 import path from "node:path";
 import { loadConfig } from "./config.ts";
