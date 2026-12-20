@@ -68,7 +68,7 @@ Smaller moments inside a multikill or clutch become tags of that clip. Moments f
 
 CS2 is started through HLAE with `-insecure` (VAC off for that session only) and a remote console
 port; the recorder plays the demo, follows each clip's player, records each part and joins them
-into one MP4 under `clips\<demo>\`. The demo bar and spectator x-ray are hidden while recording.
+into one MP4 under `clips\<demo>\`, listed in that folder's `clips.json`. The demo bar and spectator x-ray are hidden while recording.
 CS2's video settings and your x-ray setting are put back afterwards.
 
 - `record.resolution`: `"game"` records at your own in-game resolution and aspect ratio (4:3
