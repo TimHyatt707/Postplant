@@ -130,7 +130,7 @@ td.actions button + button { margin-left: 6px; }
 .badge.queued { background: rgba(77, 163, 255, 0.16); color: #9ccbff; }
 
 /* Settings */
-.settings { display: grid; gap: 16px; max-width: 860px; }
+.settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; max-width: 860px; }
 .section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; backdrop-filter: blur(14px); }
 .section h3 { margin: 0 0 4px; font: 700 18px/1.2 var(--display); text-transform: uppercase; letter-spacing: 0.06em; }
 .section .hint { color: var(--dim); margin: 0 0 12px; font-size: 13px; }
@@ -138,8 +138,8 @@ td.actions button + button { margin-left: 6px; }
 .row label.l { width: 220px; color: var(--dim); }
 .row .note { color: var(--faint); font-size: 12.5px; }
 .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-.folder { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
-.folder code { flex: 1; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder { display: flex; align-items: center; gap: 8px; padding: 6px 0; flex-wrap: wrap; min-width: 0; }
+.folder code { flex: 1 1 240px; min-width: 0; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ok { color: var(--good); }
 .missing { color: var(--bad); }
 .savebar { position: sticky; bottom: 0; display: flex; gap: 10px; align-items: center; padding: 14px 0; background: linear-gradient(transparent, rgba(6, 8, 12, 0.92) 35%); }

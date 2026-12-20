@@ -464,6 +464,12 @@ const RES_PRESETS = [
   ["1024x768", "1024 × 768 (4:3 stretched)"],
 ];
 
+/** The clips folder as it will be once saved (the default "clips" lives next to the app). */
+function outDirShown(eff) {
+  if (draft.record.outDir === state.settings.settings.record.outDir) return eff.outDir;
+  return draft.record.outDir === "clips" ? "clips folder next to the app" : draft.record.outDir;
+}
+
 function renderSettings() {
   const view = document.getElementById("view");
   if (!state.settings || !draft) {
@@ -598,7 +604,30 @@ function renderSettings() {
           h("label", { class: "l" }, "HLAE"),
           checks.hlae ? h("span", { class: "ok" }, `found in ${checks.hlaeDir}`) : h("span", { class: "missing" }, `not found in ${checks.hlaeDir}`),
         ),
-        h("div", { class: "row" }, h("label", { class: "l" }, "Clips folder"), h("code", {}, eff.outDir), h("button", { onclick: () => api("POST", "/api/reveal", {}) }, "Open")),
+
+      ),
+      h(
+        "div",
+        { class: "section" },
+        h("h3", {}, "Clips folder"),
+        h("p", { class: "hint" }, "Where recorded clips go, one subfolder per match. Clips already recorded stay where they are: move their match folders along to keep them in the library."),
+        h(
+          "div",
+          { class: "folder" },
+          h("code", { title: outDirShown(eff) }, outDirShown(eff)),
+          h(
+            "button",
+            {
+              onclick: async () => {
+                const { path } = await api("POST", "/api/pick", { kind: "clips" });
+                if (path) set("record.outDir", path);
+              },
+            },
+            "Change…",
+          ),
+          draft.record.outDir !== "clips" ? h("button", { onclick: () => set("record.outDir", "clips") }, "Use default") : null,
+          h("button", { onclick: () => api("POST", "/api/reveal", {}), disabled: draft.record.outDir !== state.settings.settings.record.outDir, title: "Save first to open a new folder" }, "Open"),
+        ),
       ),
       h(
         "div",

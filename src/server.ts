@@ -58,11 +58,11 @@ function clipPath(rel: string): string {
 }
 
 /** Windows dialogs, shown on top of the browser. */
-function dialog(kind: "folder" | "demo"): Promise<string | null> {
+function dialog(kind: "folder" | "clips" | "demo"): Promise<string | null> {
   const owner = "$f=New-Object System.Windows.Forms.Form; $f.TopMost=$true; $f.ShowInTaskbar=$false;";
   const ps =
-    kind === "folder"
-      ? `Add-Type -AssemblyName System.Windows.Forms; ${owner} $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Folder with CS2 demos'; if($d.ShowDialog($f) -eq 'OK'){[Console]::Out.Write($d.SelectedPath)}`
+    kind !== "demo"
+      ? `Add-Type -AssemblyName System.Windows.Forms; ${owner} $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.ShowNewFolderButton=$true; $d.Description='${kind === "clips" ? "Folder for recorded clips" : "Folder with CS2 demos"}'; if($d.ShowDialog($f) -eq 'OK'){[Console]::Out.Write($d.SelectedPath)}`
       : `Add-Type -AssemblyName System.Windows.Forms; ${owner} $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Filter='CS2 demos (*.dem)|*.dem'; if($d.ShowDialog($f) -eq 'OK'){[Console]::Out.Write($d.FileName)}`;
   return new Promise((resolve) => {
     execFile("powershell.exe", ["-NoProfile", "-STA", "-Command", ps], { windowsHide: true }, (err, out) => resolve(err ? null : out.trim() || null));
@@ -156,7 +156,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (route === "POST /api/pick") {
-      const { kind } = await body<{ kind: "folder" | "demo" }>(req);
+      const { kind } = await body<{ kind: "folder" | "clips" | "demo" }>(req);
       return send(res, 200, { path: await dialog(kind) });
     }
     if (req.method === "GET" && url.pathname.startsWith("/media/")) {
