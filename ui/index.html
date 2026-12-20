@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CS2 Autoclip</title>
+    <link rel="icon" href="icon.svg" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand"><img src="icon.svg" alt="" /> CS2 Autoclip</div>
+      <nav>
+        <button data-view="clips" class="active">Clips</button>
+        <button data-view="demos">Demos</button>
+        <button data-view="settings">Settings</button>
+      </nav>
+      <div class="status" id="status"></div>
+    </header>
+    <div id="banner"></div>
+    <main id="view"></main>
+    <footer class="log" id="log">
+      <button class="log-toggle" id="logToggle">Log</button>
+      <pre id="logLines"></pre>
+    </footer>
+    <div id="modal" class="modal hidden"></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

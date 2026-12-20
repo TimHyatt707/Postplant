@@ -1,10 +1,10 @@
-// cs2-autoclip plan|record <demo> [--all-kills] [--lowlights] [--others] [--player <steamid64>] [--out plan.json] [--max N] [--round N]
+// cs2-autoclip watch | plan|record <demo> [--all-kills] [--lowlights] [--others] [--player <steamid64>] [--out plan.json] [--max N] [--round N]
 import fs from "node:fs";
 import path from "node:path";
 import { loadConfig } from "./config.ts";
 import { buildPlan } from "./plan.ts";
 import { recordPlan } from "./record.ts";
-import { watch } from "./watch.ts";
+import { Engine } from "./engine.ts";
 
 const args = process.argv.slice(2);
 const cmd = args.shift();
@@ -23,14 +23,14 @@ const option = (name: string) => {
 };
 
 if (cmd === "watch") {
-  const cfg = loadConfig();
-  const backlog = Number(option("--backlog") ?? 0);
-  await watch(cfg, { once: flag("--once"), backlog });
-  process.exit(0);
+  // Headless: the same engine as the UI (pnpm start), watching from the start.
+  const engine = new Engine();
+  engine.setWatching(true, Number(option("--backlog") ?? 0));
+  await engine.run();
 }
 
 if (cmd !== "plan" && cmd !== "record") {
-  console.log("usage: pnpm plan|record <demo.dem> [--all-kills] [--lowlights] [--others] [--player <steamid64>] [--out plan.json] [--max N] [--round N]\n       pnpm watch [--once] [--backlog N]");
+  console.log("usage: pnpm plan|record <demo.dem> [--all-kills] [--lowlights] [--others] [--player <steamid64>] [--out plan.json] [--max N] [--round N]\n       pnpm watch [--backlog N]    (or pnpm start for the UI)");
   process.exit(cmd ? 1 : 0);
 }
 

@@ -13,19 +13,35 @@ CS2 and HLAE). Demos are read with [demoparser2](https://github.com/LaihoE/demop
 
 Clips focus on the account last logged in to Steam on this PC; set `linkedSteamId` to pick another.
 
-## Watch folders (the main way)
+## The app
 
-    pnpm watch [--once] [--backlog N]
+    pnpm start
+
+(or double-click `start.cmd`) runs the clipper on this PC and opens it in your browser at
+<http://127.0.0.1:8740>. Closing the browser tab doesn't stop it; close its console window to stop.
+
+- **Clips**: everything recorded, by match, with a player; filter by kind or to only your clips,
+  show a clip in its folder or delete it.
+- **Demos**: the demos in your folders with their map and status. **Highlights…** lists every
+  highlight in a demo to pick from and record; **Auto-clip** records the best ones as the watcher
+  would. **Open another demo…** works for a demo anywhere.
+- **Settings**: everything in `config.json`, with a folder picker.
+- **Watch** (top right): clip new demos as they show up. The bar shows what it is doing and
+  **Stop** ends the run after the current clip.
+
+The page only answers this PC (127.0.0.1).
+
+## Watch folders
 
 Every `watch.pollMinutes` it looks for new `.dem` files in each folder of `watch.folders` and its
 `replays` subfolder (as the CS2 2D viewer does). Without folders it watches CS2's own folder, where
-demos downloaded in the game end up.
+demos downloaded in the game end up. `pnpm watch [--backlog N]` does the same without the app.
 
-- Demos already there on the first run are skipped; `--backlog N` clips the newest N of them.
-- It never starts CS2 while CS2 is open (you playing): it waits for the next check.
+- Demos already there when watching starts are skipped (use Auto-clip or Highlights… for those).
+- It never starts CS2 while CS2 is open (you playing): it waits until it closes.
 - A demo changed in the last minute is left until it has finished downloading or copying.
 - A demo that fails is retried on the next checks, up to 3 times. Progress is kept in
-  `watch-state.json`; delete an entry to clip that demo again.
+  `watch-state.json`.
 - `watch.maxClipsPerMatch` keeps only the best N clips of each demo.
 
 ## One demo by hand

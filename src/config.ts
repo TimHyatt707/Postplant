@@ -101,15 +101,27 @@ const DEFAULTS: Config = {
   },
 };
 
-export function loadConfig(file = path.join(ROOT, "config.json")): Config {
+export const CONFIG_FILE = path.join(ROOT, "config.json");
+
+/** The settings as written in config.json, with defaults filled in (paths not resolved). */
+export function readSettings(file = CONFIG_FILE): Config {
   const raw = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Config>) : {};
-  const cfg: Config = {
+  return {
     ...DEFAULTS,
     ...raw,
     include: { ...DEFAULTS.include, ...raw.include },
     record: { ...DEFAULTS.record, ...raw.record },
     watch: { ...DEFAULTS.watch, ...raw.watch },
   };
+}
+
+export function writeSettings(cfg: Config, file = CONFIG_FILE): void {
+  fs.writeFileSync(file + ".tmp", JSON.stringify(cfg, null, 2) + "\n");
+  fs.renameSync(file + ".tmp", file);
+}
+
+export function loadConfig(file = CONFIG_FILE): Config {
+  const cfg = readSettings(file);
   cfg.record.outDir = path.resolve(ROOT, cfg.record.outDir);
   if (!cfg.watch.folders.length) cfg.watch.folders = [path.join(CS2_DIR, "game/csgo")];
   if (!cfg.linkedSteamId) cfg.linkedSteamId = steamAccount() ?? "";

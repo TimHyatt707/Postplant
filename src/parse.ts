@@ -155,6 +155,23 @@ export function readMatch(demoPath: string): Match {
   };
 }
 
+const headerMaps = new Map<string, string>();
+
+/** The demo's map, from its header only (fast); remembered per file version. */
+export function demoMap(demoPath: string, size: number, mtime: number): string {
+  const key = `${demoPath}|${size}|${mtime}`;
+  let map = headerMaps.get(key);
+  if (map === undefined) {
+    try {
+      map = str(dp.parseHeader(demoPath).map_name);
+    } catch {
+      map = "";
+    }
+    headerMaps.set(key, map);
+  }
+  return map;
+}
+
 export function parseDemo(demoPath: string, log: (s: string) => void = () => {}): Match {
   const file = cacheFile(demoPath);
   if (fs.existsSync(file)) {

@@ -165,7 +165,48 @@ function safeName(s: string): string {
   return s.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/\s+/g, " ").trim().slice(0, 120);
 }
 
-export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log = console.log): Promise<string[]> {
+/** One recorded clip, as kept in clips/<demo>/clips.json for the library. */
+export interface ClipRecord {
+  file: string;
+  id: string;
+  title: string;
+  tags: string[];
+  kinds: string[];
+  round: number;
+  player: string;
+  steamid: string;
+  linked: boolean;
+  map: string;
+  demo: string;
+  /** When the demo file was made (roughly when the match was played). */
+  demoTime: number;
+  seconds: number;
+  recordedAt: number;
+}
+
+export interface RecordHooks {
+  /** Before each clip: index (0-based), count, clip. */
+  onClip?: (i: number, n: number, clip: Clip) => void;
+  /** Checked between clips: true stops the run (CS2 is closed as usual). */
+  shouldStop?: () => boolean;
+}
+
+export function readLibraryIndex(dir: string): ClipRecord[] {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, "clips.json"), "utf8")) as ClipRecord[];
+  } catch {
+    return [];
+  }
+}
+
+function addToLibraryIndex(dir: string, rec: ClipRecord): void {
+  const list = readLibraryIndex(dir).filter((r) => r.file !== rec.file);
+  list.push(rec);
+  list.sort((a, b) => a.round - b.round);
+  fs.writeFileSync(path.join(dir, "clips.json"), JSON.stringify(list, null, 2));
+}
+
+export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log = console.log, hooks: RecordHooks = {}): Promise<string[]> {
   const cs2Exe = opts.cs2Exe || DEFAULT_CS2;
   if (!fs.existsSync(path.join(hlaeDir(opts), "HLAE.exe"))) throw new Error(`HLAE not found in ${hlaeDir(opts)}`);
   if (!fs.existsSync(ffmpegPath(opts))) throw new Error(`HLAE has no ffmpeg at ${ffmpegPath(opts)}`);
@@ -230,8 +271,14 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
 
     const preroll = 2 * plan.tickRate;
     for (const [ci, clip] of plan.clips.entries()) {
+      if (hooks.shouldStop?.()) {
+        log("stopped");
+        break;
+      }
+      hooks.onClip?.(ci, plan.clips.length, clip);
       log(`[${ci + 1}/${plan.clips.length}] ${clip.title}`);
       const parts: string[] = [];
+      const seenBefore = new Set(fs.readdirSync(rawDir));
       for (const [pi, part] of clip.parts.entries()) {
         const seen = new Set(fs.existsSync(rawDir) ? fs.readdirSync(rawDir) : []);
         const endTag = `AUTOCLIP_END_${ci}_${pi}`;
@@ -262,6 +309,24 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
       const out = path.join(outDir, safeName(`${clip.title}.mp4`));
       stitch(opts, parts, out);
       written.push(out);
+      // The raw takes and parts are only needed until the clip is joined.
+      for (const d of fs.readdirSync(rawDir)) if (!seenBefore.has(d)) fs.rmSync(path.join(rawDir, d), { recursive: true, force: true });
+      addToLibraryIndex(outDir, {
+        file: path.basename(out),
+        id: clip.id,
+        title: clip.title,
+        tags: clip.tags,
+        kinds: clip.kinds,
+        round: clip.round,
+        player: clip.player,
+        steamid: clip.steamid,
+        linked: clip.linked,
+        map: plan.map,
+        demo: plan.demo,
+        demoTime: fs.existsSync(plan.demo) ? fs.statSync(plan.demo).mtimeMs : 0,
+        seconds: clip.parts.reduce((s, p) => s + (p.endTick - p.startTick) / plan.tickRate, 0),
+        recordedAt: Date.now(),
+      });
       log(`  -> ${out}`);
     }
   } finally {
@@ -274,6 +339,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
     }
     con.close();
     if (tempDemo) fs.rmSync(tempDemo, { force: true });
+    if (fs.existsSync(rawDir) && !fs.readdirSync(rawDir).length) fs.rmdirSync(rawDir);
   }
   return written;
 }

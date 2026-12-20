@@ -1,0 +1,668 @@
+// CS2 Autoclip UI: plain JS, talks to the local service (src/server.ts).
+
+// ---------- helpers ----------
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === "class") el.className = v;
+    else if (k === "checked" || k === "value" || k === "disabled" || k === "selected") el[k] = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
+  return el;
+}
+
+/** Replaces an element's children; skips null/false and flattens lists (replaceChildren would print them). */
+function fill(el, ...kids) {
+  el.replaceChildren(...kids.flat(Infinity).filter((k) => k != null && k !== false));
+}
+
+async function api(method, url, data) {
+  const res = await fetch(url, {
+    method,
+    headers: method === "GET" ? {} : { "content-type": "application/json", "x-autoclip": "1" },
+    body: data === undefined ? undefined : JSON.stringify(data),
+  });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+  return out;
+}
+
+const fmtDate = (ms) => (ms ? new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
+const fmtLen = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+const fmtSize = (b) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`);
+const mapName = (m) => (m || "").replace(/^de_/, "").replace(/^\w/, (c) => c.toUpperCase());
+const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+const KIND_LABEL = { multikill: "Multi-kill", clutch: "Clutch", special: "Special", kill: "Kill", lowlight: "Lowlight" };
+
+function toast(msg) {
+  appendLog([`${new Date().toLocaleTimeString()} ${msg}`]);
+}
+
+// ---------- state ----------
+const state = {
+  view: "clips",
+  status: null,
+  settings: null,
+  library: [],
+  demos: [],
+  filter: { mineOnly: false, kind: "all", q: "" },
+};
+
+// ---------- status bar ----------
+function phaseText(s) {
+  if (!s) return ["", "connecting…"];
+  const demo = s.demo ? s.demo.split(/[\\/]/).pop() : "";
+  switch (s.phase) {
+    case "recording":
+      return ["busy", s.clip ? `Recording ${s.clip.index + 1} of ${s.clip.count}` : "Starting CS2…", s.clip?.title ?? demo];
+    case "planning":
+      return ["busy", "Finding highlights", demo];
+    case "checking":
+      return ["busy", "Checking folders"];
+    case "waiting-cs2":
+      return ["wait", "Waiting for CS2 to close", `${s.queue.length} queued`];
+    case "stopping":
+      return ["busy", "Stopping after this clip"];
+    default:
+      return [s.watching ? "on" : "", s.watching ? "Watching for new demos" : "Not watching", s.queue.length ? `${s.queue.length} queued` : ""];
+  }
+}
+
+function renderStatus() {
+  const s = state.status;
+  const [dot, main, detail] = phaseText(s);
+  const busy = s && ["recording", "planning", "stopping"].includes(s.phase);
+  const el = document.getElementById("status");
+  fill(el, 
+    h("div", { class: "phase", title: detail || "" }, h("span", { class: `dot ${dot}` }), h("strong", {}, main), detail ? h("span", {}, detail) : null),
+    busy || s?.queue?.length ? h("button", { class: "danger", onclick: () => api("POST", "/api/stop"), disabled: s?.phase === "stopping" }, "Stop") : null,
+    h(
+      "label",
+      { class: "switch", title: "Clip new demos as they show up in your folders" },
+      h("input", {
+        type: "checkbox",
+        checked: !!s?.watching,
+        onchange: (e) => api("POST", "/api/watch", { on: e.target.checked }).catch((err) => toast(err.message)),
+      }),
+      "Watch",
+    ),
+  );
+}
+
+function renderBanner() {
+  const b = document.getElementById("banner");
+  const c = state.settings?.checks;
+  if (c && (!c.hlae || !c.ffmpeg)) {
+    fill(b, 
+      h(
+        "div",
+        { class: "banner" },
+        !c.hlae
+          ? ["HLAE isn't installed, so clips can't be recorded yet. Unpack ", h("a", { href: "https://github.com/advancedfx/advancedfx/releases", target: "_blank" }, "HLAE"), ` to ${c.hlaeDir}.`]
+          : [`HLAE has no ffmpeg: copy ffmpeg.exe to ${c.hlaeDir}\\ffmpeg\\bin\\.`],
+      ),
+    );
+  } else b.replaceChildren();
+}
+
+// ---------- log ----------
+const logLines = [];
+function appendLog(lines) {
+  logLines.push(...lines);
+  if (logLines.length > 500) logLines.splice(0, logLines.length - 500);
+  const pre = document.getElementById("logLines");
+  const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+  pre.textContent = logLines.join("\n");
+  if (atEnd) pre.scrollTop = pre.scrollHeight;
+}
+document.getElementById("logToggle").onclick = () => {
+  const log = document.getElementById("log");
+  log.classList.toggle("open");
+  const pre = document.getElementById("logLines");
+  pre.scrollTop = pre.scrollHeight;
+};
+
+// ---------- modal ----------
+const modal = document.getElementById("modal");
+function openModal(content) {
+  fill(modal, content);
+  modal.classList.remove("hidden");
+}
+function closeModal() {
+  modal.querySelectorAll("video").forEach((v) => v.pause());
+  modal.classList.add("hidden");
+  modal.replaceChildren();
+}
+modal.addEventListener("click", (e) => e.target === modal && closeModal());
+document.addEventListener("keydown", (e) => e.key === "Escape" && !modal.classList.contains("hidden") && closeModal());
+
+// ---------- clips view ----------
+function mediaUrl(rel) {
+  return "/media/" + rel.split(/[\\/]/).map(encodeURIComponent).join("/");
+}
+
+const WEAPONS = {
+  ak47: "AK-47", m4a1: "M4A4", m4a1_silencer: "M4A1-S", usp_silencer: "USP-S", hkp2000: "P2000", glock: "Glock-18", p250: "P250",
+  deagle: "Desert Eagle", revolver: "R8", fiveseven: "Five-SeveN", tec9: "Tec-9", cz75a: "CZ75", elite: "Dual Berettas",
+  awp: "AWP", ssg08: "SSG 08", scar20: "SCAR-20", g3sg1: "G3SG1", aug: "AUG", sg556: "SG 553", famas: "FAMAS", galilar: "Galil AR",
+  mac10: "MAC-10", mp9: "MP9", mp7: "MP7", mp5sd: "MP5-SD", ump45: "UMP-45", p90: "P90", bizon: "PP-Bizon",
+  nova: "Nova", xm1014: "XM1014", mag7: "MAG-7", sawedoff: "Sawed-Off", m249: "M249", negev: "Negev",
+  hegrenade: "HE grenade", inferno: "Molotov", taser: "Zeus", hs: "headshot",
+};
+const isWeaponTag = (t) => t in WEAPONS || /^knife|^bayonet/.test(t);
+const tagLabel = (t) => WEAPONS[t] ?? (/^knife|^bayonet/.test(t) ? "Knife" : t);
+
+function kindChips(kinds, tags) {
+  return h(
+    "div",
+    { class: "chips" },
+    kinds.map((k) => h("span", { class: `chip ${k}` }, KIND_LABEL[k] ?? k)),
+    // Descriptive tags first, then the weapon.
+    [...tags.filter((t) => !isWeaponTag(t)), ...tags.filter(isWeaponTag)].map((t) => h("span", { class: "chip" }, tagLabel(t))),
+  );
+}
+
+function openPlayer(c) {
+  openModal(
+    h(
+      "div",
+      { class: "dialog" },
+      h("div", { class: "dialog-head" }, h("h3", {}, c.title), h("button", { onclick: closeModal }, "Close")),
+      h("div", { class: "dialog-body player" }, h("video", { src: mediaUrl(c.file), controls: true, autoplay: true })),
+      h(
+        "div",
+        { class: "dialog-foot" },
+        h("div", { class: "grow" }, kindChips(c.kinds, c.tags)),
+        h("button", { onclick: () => api("POST", "/api/reveal", { clip: c.file }) }, "Show in folder"),
+        h(
+          "button",
+          {
+            class: "danger",
+            onclick: async () => {
+              if (!confirm(`Delete "${c.title}"? The video file is removed.`)) return;
+              await api("DELETE", `/api/clips?file=${encodeURIComponent(c.file)}`);
+              closeModal();
+              await loadLibrary();
+            },
+          },
+          "Delete",
+        ),
+      ),
+    ),
+  );
+}
+
+function clipCard(c) {
+  return h(
+    "div",
+    { class: "card", onclick: () => openPlayer(c), tabindex: 0, onkeydown: (e) => e.key === "Enter" && openPlayer(c) },
+    h(
+      "div",
+      { class: "thumb" },
+      h("video", { src: mediaUrl(c.file) + "#t=1.5", preload: "metadata", muted: true }),
+      c.linked ? h("span", { class: "mine" }, "YOU") : null,
+      h("span", { class: "len" }, fmtLen(c.seconds)),
+    ),
+    h("div", { class: "card-body" }, h("div", { class: "card-title" }, h("span", { class: "round" }, `R${c.round}`), c.player), kindChips(c.kinds, c.tags)),
+  );
+}
+
+function renderClips() {
+  const f = state.filter;
+  const kinds = ["all", "multikill", "clutch", "special", "kill", "lowlight"].filter((k) => k === "all" || state.library.some((c) => c.kinds.includes(k)));
+  const shown = state.library.filter(
+    (c) => (!f.mineOnly || c.linked) && (f.kind === "all" || c.kinds.includes(f.kind)) && (!f.q || `${c.title} ${c.map}`.toLowerCase().includes(f.q.toLowerCase())),
+  );
+  // Group by demo (one group per match).
+  const groups = new Map();
+  for (const c of shown) {
+    if (!groups.has(c.demo)) groups.set(c.demo, []);
+    groups.get(c.demo).push(c);
+  }
+  const view = document.getElementById("view");
+  fill(view, 
+    h("h2", {}, "Clips"),
+    h("p", { class: "sub" }, `${plural(state.library.length, "clip")} from ${plural(new Set(state.library.map((c) => c.demo)).size, "match", "matches")}`),
+    h(
+      "div",
+      { class: "toolbar" },
+      h("div", { class: "chips" }, kinds.map((k) => h("button", { class: `chip ${f.kind === k ? "active" : ""}`, onclick: () => ((f.kind = k), renderClips()) }, k === "all" ? "All" : KIND_LABEL[k]))),
+      h("label", { class: "check" }, h("input", { type: "checkbox", checked: f.mineOnly, onchange: (e) => ((f.mineOnly = e.target.checked), renderClips()) }), "Only mine"),
+      h("div", { class: "grow" }),
+      h("input", { type: "text", placeholder: "Search player, map, tag…", value: f.q, oninput: (e) => ((f.q = e.target.value), renderClipsDebounced()) }),
+      h("button", { onclick: () => api("POST", "/api/reveal", {}) }, "Open clips folder"),
+    ),
+    shown.length
+      ? [...groups].map(([demo, list]) =>
+          h(
+            "section",
+            { class: "match" },
+            h("div", { class: "match-head" }, h("h3", {}, mapName(list[0].map)), h("span", {}, fmtDate(list[0].demoTime)), h("span", {}, demo.split(/[\\/]/).pop())),
+            h("div", { class: "grid" }, list.map(clipCard)),
+          ),
+        )
+      : h(
+          "div",
+          { class: "empty" },
+          state.library.length
+            ? h("p", {}, "No clips match the filter.")
+            : [
+                h("p", {}, h("strong", {}, "No clips yet.")),
+                h("p", {}, "Turn on Watch to clip new demos as they arrive, or pick highlights from a demo under Demos."),
+                h("p", {}, h("button", { class: "primary", onclick: () => go("demos") }, "Go to Demos")),
+              ],
+        ),
+  );
+  const search = view.querySelector("input[type=text]");
+  if (f.q && document.activeElement?.tagName !== "INPUT") search.focus(), search.setSelectionRange(f.q.length, f.q.length);
+}
+let clipsTimer = 0;
+function renderClipsDebounced() {
+  clearTimeout(clipsTimer);
+  clipsTimer = setTimeout(() => {
+    renderClips();
+    const s = document.querySelector("#view input[type=text]");
+    s.focus();
+    s.setSelectionRange(s.value.length, s.value.length);
+  }, 200);
+}
+
+async function loadLibrary() {
+  state.library = await api("GET", "/api/library");
+  if (state.view === "clips") renderClips();
+}
+
+// ---------- demos view ----------
+function demoBadge(d) {
+  if (d.queued) return h("span", { class: "badge queued" }, "Queued");
+  const j = d.job;
+  if (!j) return h("span", { class: "badge new" }, "New");
+  const label = { done: plural(j.clips?.length ?? 0, "clip"), "no-clips": "No highlights", skipped: "Not clipped", failed: `Failed (${j.attempts}/3)` }[j.status];
+  return h("span", { class: `badge ${j.status}`, title: j.error ?? "" }, label);
+}
+
+function renderDemos() {
+  const view = document.getElementById("view");
+  const folders = state.settings?.effective.folders ?? [];
+  fill(view, 
+    h("h2", {}, "Demos"),
+    h("p", { class: "sub" }, `In ${folders.length === 1 ? "your demo folder" : `your ${folders.length} demo folders`} and their replays folders. Newest first.`),
+    h(
+      "div",
+      { class: "toolbar" },
+      h("button", { onclick: () => loadDemos() }, "Refresh"),
+      h(
+        "button",
+        {
+          onclick: async () => {
+            const { path } = await api("POST", "/api/pick", { kind: "demo" });
+            if (path) openPicker(path);
+          },
+        },
+        "Open another demo…",
+      ),
+      h("div", { class: "grow" }),
+      h("button", { class: "link", onclick: () => go("settings") }, "Change folders"),
+    ),
+    state.demos.length
+      ? h(
+          "table",
+          {},
+          h("thead", {}, h("tr", {}, h("th", {}, "Demo"), h("th", {}, "Map"), h("th", {}, "Date"), h("th", {}, "Size"), h("th", {}, "Status"), h("th", {}))),
+          h(
+            "tbody",
+            {},
+            state.demos.map((d) =>
+              h(
+                "tr",
+                {},
+                h("td", { class: "name" }, d.name),
+                h("td", {}, mapName(d.map || d.job?.map) || "—"),
+                h("td", {}, fmtDate(d.mtime)),
+                h("td", {}, fmtSize(d.size)),
+                h("td", {}, demoBadge(d)),
+                h(
+                  "td",
+                  { class: "actions" },
+                  h("button", { class: "primary", onclick: () => openPicker(d.file) }, "Highlights…"),
+                  h(
+                    "button",
+                    {
+                      disabled: d.queued,
+                      title: "Record the best highlights automatically, like the watcher does",
+                      onclick: async () => {
+                        await api("POST", "/api/record", { file: d.file, clipIds: null });
+                        await loadDemos();
+                      },
+                    },
+                    "Auto-clip",
+                  ),
+                ),
+              ),
+            ),
+          ),
+        )
+      : h("div", { class: "empty" }, h("p", {}, "No demos found in your folders."), h("p", {}, h("button", { class: "primary", onclick: () => go("settings") }, "Add a demo folder"))),
+  );
+}
+
+async function loadDemos() {
+  state.demos = await api("GET", "/api/demos");
+  if (state.view === "demos") renderDemos();
+}
+
+async function openPicker(file) {
+  const name = file.split(/[\\/]/).pop();
+  openModal(h("div", { class: "dialog" }, h("div", { class: "dialog-head" }, h("h3", {}, name)), h("div", { class: "dialog-body" }, "Reading the demo…")));
+  let plan;
+  try {
+    plan = await api("POST", "/api/plan", { file });
+  } catch (e) {
+    openModal(h("div", { class: "dialog" }, h("div", { class: "dialog-head" }, h("h3", {}, name), h("button", { onclick: closeModal }, "Close")), h("div", { class: "dialog-body" }, e.message)));
+    return;
+  }
+  const linkedIn = plan.players.some((p) => p.steamid === plan.linkedSteamId);
+  let showAll = !linkedIn;
+  const picked = new Set(plan.clips.filter((c) => c.linked && !c.recorded).map((c) => c.id));
+
+  const render = () => {
+    const list = plan.clips.filter((c) => showAll || c.linked).sort((a, b) => Number(b.linked) - Number(a.linked) || a.round - b.round);
+    const secs = plan.clips.filter((c) => picked.has(c.id)).reduce((s, c) => s + c.parts.reduce((t, p) => t + (p.endTick - p.startTick) / 64, 0), 0);
+    openModal(
+      h(
+        "div",
+        { class: "dialog" },
+        h("div", { class: "dialog-head" }, h("h3", {}, `${mapName(plan.map)} · ${name}`), h("button", { onclick: closeModal }, "Close")),
+        h(
+          "div",
+          { class: "dialog-body" },
+          h(
+            "div",
+            { class: "toolbar" },
+            h("label", { class: "check" }, h("input", { type: "checkbox", checked: showAll, onchange: (e) => ((showAll = e.target.checked), render()) }), "Show every player's highlights"),
+            h("div", { class: "grow" }),
+            h("button", { onclick: () => (list.forEach((c) => !c.recorded && picked.add(c.id)), render()) }, "Select all"),
+            h("button", { onclick: () => (picked.clear(), render()) }, "Select none"),
+          ),
+          !linkedIn ? h("p", { class: "sub" }, "Your account isn't in this match, so every player's highlights are shown.") : null,
+          list.length
+            ? h(
+                "div",
+                { class: "pick-list" },
+                list.map((c) =>
+                  h(
+                    "label",
+                    { class: `pick ${c.recorded ? "done" : ""}` },
+                    h("input", { type: "checkbox", checked: picked.has(c.id), onchange: (e) => (e.target.checked ? picked.add(c.id) : picked.delete(c.id), render()) }),
+                    h("span", { class: "meta" }, `Round ${c.round}`),
+                    h("div", {}, h("div", { class: "who" }, c.player, c.linked ? " (you)" : ""), kindChips(c.kinds, c.tags)),
+                    h("span", { class: "meta" }, c.recorded ? "recorded" : c.parts.length > 1 ? `${c.parts.length} parts` : ""),
+                    h("span", { class: "meta" }, fmtLen(c.parts.reduce((t, p) => t + (p.endTick - p.startTick) / 64, 0))),
+                  ),
+                ),
+              )
+            : h("div", { class: "empty" }, h("p", {}, "No highlights with the current settings."), h("p", {}, "Try turning on every kill or lowlights in Settings.")),
+        ),
+        h(
+          "div",
+          { class: "dialog-foot" },
+          h("div", { class: "grow" }, picked.size ? `${plural(picked.size, "clip")}, about ${fmtLen(secs)} of video` : "Nothing selected"),
+          h(
+            "button",
+            {
+              class: "primary",
+              disabled: !picked.size,
+              onclick: async () => {
+                await api("POST", "/api/record", { file, clipIds: [...picked] });
+                closeModal();
+                await loadDemos();
+              },
+            },
+            "Record selected",
+          ),
+        ),
+      ),
+    );
+  };
+  render();
+}
+
+// ---------- settings view ----------
+let draft = null;
+
+function num(path, min, max, step = 1) {
+  return h("input", {
+    type: "number",
+    min,
+    max,
+    step,
+    value: get(path),
+    onchange: (e) => set(path, Math.min(max, Math.max(min, Number(e.target.value) || min))),
+  });
+}
+function check(path, label) {
+  return h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!get(path), onchange: (e) => set(path, e.target.checked) }), label);
+}
+function get(path) {
+  return path.split(".").reduce((o, k) => o?.[k], draft);
+}
+function set(path, value) {
+  const keys = path.split(".");
+  const last = keys.pop();
+  keys.reduce((o, k) => o[k], draft)[last] = value;
+  renderSettings();
+}
+const RES_PRESETS = [
+  ["1920x1080", "1920 × 1080 (16:9)"],
+  ["2560x1440", "2560 × 1440 (16:9)"],
+  ["1280x720", "1280 × 720 (16:9)"],
+  ["1440x1080", "1440 × 1080 (4:3 stretched)"],
+  ["1280x960", "1280 × 960 (4:3 stretched)"],
+  ["1024x768", "1024 × 768 (4:3 stretched)"],
+];
+
+function renderSettings() {
+  const view = document.getElementById("view");
+  if (!state.settings || !draft) {
+    fill(view, h("p", {}, "Loading…"));
+    return;
+  }
+  const eff = state.settings.effective;
+  const checks = state.settings.checks;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(state.settings.settings);
+  const res = `${draft.record.width}x${draft.record.height}`;
+  fill(view, 
+    h("h2", {}, "Settings"),
+    h("p", { class: "sub" }, "Saved to config.json next to the app."),
+    h(
+      "div",
+      { class: "settings" },
+      h(
+        "div",
+        { class: "section" },
+        h("h3", {}, "Your account"),
+        h("p", { class: "hint" }, "Clips focus on this player. Leave empty to use the account last logged in to Steam on this PC."),
+        h(
+          "div",
+          { class: "row" },
+          h("label", { class: "l" }, "SteamID64"),
+          h("input", { type: "text", placeholder: eff.linkedSteamId || "7656…", value: draft.linkedSteamId, size: 22, onchange: (e) => set("linkedSteamId", e.target.value.trim()) }),
+          !draft.linkedSteamId && eff.linkedSteamId ? h("span", { class: "note" }, `Using ${eff.linkedSteamId} from Steam`) : null,
+        ),
+        h("div", { class: "row" }, check("clipOthers", "Also clip other players' highlights automatically")),
+      ),
+      h(
+        "div",
+        { class: "section" },
+        h("h3", {}, "Demo folders"),
+        h("p", { class: "hint" }, "Each folder and its replays subfolder are watched, like in the CS2 2D viewer."),
+        (draft.watch.folders.length ? draft.watch.folders : []).map((f, i) =>
+          h("div", { class: "folder" }, h("code", { title: f }, f), h("button", { onclick: () => set("watch.folders", draft.watch.folders.filter((_, j) => j !== i)) }, "Remove")),
+        ),
+        !draft.watch.folders.length ? h("div", { class: "folder" }, h("code", {}, eff.folders.join(", ")), h("span", { class: "note" }, "default: CS2's own folder")) : null,
+        h(
+          "div",
+          { class: "row" },
+          h(
+            "button",
+            {
+              onclick: async () => {
+                const { path } = await api("POST", "/api/pick", { kind: "folder" });
+                if (path && !draft.watch.folders.includes(path)) set("watch.folders", [...draft.watch.folders, path]);
+              },
+            },
+            "Add folder…",
+          ),
+        ),
+        h("div", { class: "row" }, h("label", { class: "l" }, "Check every"), num("watch.pollMinutes", 1, 60), h("span", { class: "note" }, "minutes")),
+        h("div", { class: "row" }, h("label", { class: "l" }, "Clips per match when watching"), num("watch.maxClipsPerMatch", 0, 50), h("span", { class: "note" }, "best first; 0 = all")),
+      ),
+      h(
+        "div",
+        { class: "section" },
+        h("h3", {}, "Highlights"),
+        h("p", { class: "hint" }, "What counts as clip-worthy. Big moments absorb small ones: a wallbang inside a 4k is a tag on the 4k clip."),
+        h("div", { class: "row" }, check("include.multiKills", "Multi-kills"), h("span", { class: "note" }, "at least"), num("include.minMultiKill", 2, 5), h("span", { class: "note" }, "kills in a round")),
+        h("div", { class: "row" }, check("include.clutches", "Clutches"), h("span", { class: "note" }, "won 1 vs at least"), num("include.minClutch", 1, 5)),
+        h("div", { class: "row" }, check("include.specialKills", "Special kills"), h("span", { class: "note" }, "wallbang, through smoke, noscope, while blind, knife, zeus")),
+        h("div", { class: "row" }, check("include.allKills", "Every kill"), h("span", { class: "note" }, "each kill as its own clip")),
+        h("div", { class: "row" }, check("include.lowlights", "Lowlights"), h("span", { class: "note" }, "team kills, falls, bomb deaths, dying blind, knifed, tased")),
+      ),
+      h(
+        "div",
+        { class: "section" },
+        h("h3", {}, "Clip length"),
+        h("div", { class: "row" }, h("label", { class: "l" }, "Before the moment"), num("padBeforeSec", 0, 20, 0.5), h("span", { class: "note" }, "seconds")),
+        h("div", { class: "row" }, h("label", { class: "l" }, "After the moment"), num("padAfterSec", 0, 20, 0.5), h("span", { class: "note" }, "seconds")),
+        h(
+          "div",
+          { class: "row" },
+          h("label", { class: "l" }, "Stitch gap"),
+          num("stitchGapSec", 2, 60),
+          h("span", { class: "note" }, "seconds: kills further apart are cut into parts and joined"),
+        ),
+      ),
+      h(
+        "div",
+        { class: "section" },
+        h("h3", {}, "Recording"),
+        h(
+          "div",
+          { class: "row" },
+          h("label", { class: "l" }, "Resolution"),
+          h(
+            "select",
+            { onchange: (e) => set("record.resolution", e.target.value) },
+            h("option", { value: "game", selected: draft.record.resolution === "game" }, "Same as my game (aspect ratio and stretch too)"),
+            h("option", { value: "fixed", selected: draft.record.resolution === "fixed" }, "Fixed size"),
+          ),
+        ),
+        draft.record.resolution === "fixed"
+          ? h(
+              "div",
+              { class: "row" },
+              h("label", { class: "l" }, "Size"),
+              h(
+                "select",
+                {
+                  onchange: (e) => {
+                    if (e.target.value === "custom") return;
+                    const [w, hh] = e.target.value.split("x").map(Number);
+                    draft.record.width = w;
+                    set("record.height", hh);
+                  },
+                },
+                RES_PRESETS.map(([v, l]) => h("option", { value: v, selected: v === res }, l)),
+                h("option", { value: "custom", selected: !RES_PRESETS.some(([v]) => v === res) }, "Custom"),
+              ),
+              num("record.width", 640, 7680),
+              "×",
+              num("record.height", 480, 4320),
+            )
+          : null,
+        h("div", { class: "row" }, h("label", { class: "l" }, "Frame rate"), h("select", { onchange: (e) => set("record.fps", Number(e.target.value)) }, [30, 60, 120].map((f) => h("option", { value: f, selected: draft.record.fps === f }, `${f} fps`)))),
+        h(
+          "div",
+          { class: "row" },
+          h("label", { class: "l" }, "Quality"),
+          h("input", { type: "range", min: 14, max: 30, value: 44 - draft.record.crf, onchange: (e) => set("record.crf", 44 - Number(e.target.value)) }),
+          h("span", { class: "note" }, draft.record.crf <= 18 ? "very high, big files" : draft.record.crf <= 22 ? "high" : draft.record.crf <= 26 ? "medium, smaller files" : "low, small files"),
+        ),
+        h("div", { class: "row" }, check("record.hideDemoUi", "Hide the demo playback bar")),
+        h(
+          "div",
+          { class: "row" },
+          h("label", { class: "l" }, "HLAE"),
+          checks.hlae ? h("span", { class: "ok" }, `found in ${checks.hlaeDir}`) : h("span", { class: "missing" }, `not found in ${checks.hlaeDir}`),
+        ),
+        h("div", { class: "row" }, h("label", { class: "l" }, "Clips folder"), h("code", {}, eff.outDir), h("button", { onclick: () => api("POST", "/api/reveal", {}) }, "Open")),
+      ),
+      h(
+        "div",
+        { class: "savebar" },
+        h(
+          "button",
+          {
+            class: "primary",
+            disabled: !dirty,
+            onclick: async () => {
+              await api("PUT", "/api/settings", draft);
+              await loadSettings();
+              await loadDemos();
+            },
+          },
+          "Save",
+        ),
+        h("button", { disabled: !dirty, onclick: () => ((draft = structuredClone(state.settings.settings)), renderSettings()) }, "Discard changes"),
+        dirty ? h("span", { class: "note" }, "Unsaved changes") : null,
+      ),
+    ),
+  );
+}
+
+async function loadSettings() {
+  state.settings = await api("GET", "/api/settings");
+  draft = structuredClone(state.settings.settings);
+  renderBanner();
+  if (state.view === "settings") renderSettings();
+}
+
+// ---------- navigation ----------
+function go(view) {
+  state.view = view;
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+  location.hash = view;
+  ({ clips: renderClips, demos: renderDemos, settings: renderSettings })[view]();
+  if (view === "demos") loadDemos();
+  if (view === "clips") loadLibrary();
+}
+document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => go(b.dataset.view)));
+
+// ---------- live updates ----------
+function connect() {
+  const es = new EventSource("/api/events");
+  es.addEventListener("status", (e) => {
+    const prev = state.status;
+    state.status = JSON.parse(e.data);
+    renderStatus();
+    // Queue or job changes show up in the demo list.
+    if (state.view === "demos" && (JSON.stringify(prev?.queue) !== JSON.stringify(state.status.queue) || prev?.lastCheck !== state.status.lastCheck)) loadDemos();
+  });
+  es.addEventListener("log", (e) => appendLog(JSON.parse(e.data)));
+  es.addEventListener("library", () => {
+    loadLibrary();
+    if (state.view === "demos") loadDemos();
+  });
+  es.onerror = () => {
+    state.status = null;
+    renderStatus();
+  };
+}
+
+renderStatus();
+connect();
+await loadSettings();
+go(["clips", "demos", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "clips");

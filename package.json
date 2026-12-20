@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit -p .",
     "con": "node --import tsx src/console.ts",
     "record": "node --max-old-space-size=8000 --import tsx src/cli.ts record",
-    "watch": "node --max-old-space-size=8000 --import tsx src/cli.ts watch"
+    "watch": "node --max-old-space-size=8000 --import tsx src/cli.ts watch",
+    "start": "node --max-old-space-size=8000 --import tsx src/server.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

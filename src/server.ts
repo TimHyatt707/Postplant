@@ -1,0 +1,183 @@
+// Local web UI and API for the clipper: http://127.0.0.1:8740 (this PC only).
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { execFile, spawn } from "node:child_process";
+import { ROOT, readSettings, writeSettings, type Config } from "./config.ts";
+import { Engine } from "./engine.ts";
+
+const PORT = Number(process.env.AUTOCLIP_PORT ?? 8740);
+const UI = path.join(ROOT, "ui");
+const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml" };
+
+const engine = new Engine();
+
+function send(res: http.ServerResponse, code: number, body: unknown): void {
+  res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.end(JSON.stringify(body));
+}
+
+async function body<T>(req: http.IncomingMessage): Promise<T> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  return (chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}) as T;
+}
+
+function serveFile(req: http.IncomingMessage, res: http.ServerResponse, file: string, type: string): void {
+  const size = fs.statSync(file).size;
+  const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range ?? "");
+  if (range) {
+    const start = range[1] ? Number(range[1]) : size - Number(range[2]);
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    res.writeHead(206, { "content-type": type, "content-length": end - start + 1, "content-range": `bytes ${start}-${end}/${size}`, "accept-ranges": "bytes" });
+    fs.createReadStream(file, { start, end }).pipe(res);
+  } else {
+    res.writeHead(200, { "content-type": type, "content-length": size, "accept-ranges": "bytes" });
+    fs.createReadStream(file).pipe(res);
+  }
+}
+
+/** A clip path from the UI, kept inside the clips folder. */
+function clipPath(rel: string): string {
+  const root = path.resolve(engine.cfg.record.outDir);
+  const file = path.resolve(root, rel);
+  if (!file.startsWith(root + path.sep)) throw new Error("not a clip");
+  return file;
+}
+
+/** Windows dialogs, shown on top of the browser. */
+function dialog(kind: "folder" | "demo"): Promise<string | null> {
+  const owner = "$f=New-Object System.Windows.Forms.Form; $f.TopMost=$true; $f.ShowInTaskbar=$false;";
+  const ps =
+    kind === "folder"
+      ? `Add-Type -AssemblyName System.Windows.Forms; ${owner} $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Folder with CS2 demos'; if($d.ShowDialog($f) -eq 'OK'){[Console]::Out.Write($d.SelectedPath)}`
+      : `Add-Type -AssemblyName System.Windows.Forms; ${owner} $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Filter='CS2 demos (*.dem)|*.dem'; if($d.ShowDialog($f) -eq 'OK'){[Console]::Out.Write($d.FileName)}`;
+  return new Promise((resolve) => {
+    execFile("powershell.exe", ["-NoProfile", "-STA", "-Command", ps], { windowsHide: true }, (err, out) => resolve(err ? null : out.trim() || null));
+  });
+}
+
+function reveal(file: string): void {
+  spawn("explorer.exe", [`/select,${file}`], { detached: true, stdio: "ignore" }).unref();
+}
+
+function checks(cfg: Config) {
+  const hlae = cfg.record.hlaeDir || path.join(process.env.USERPROFILE ?? "", "Tools", "HLAE");
+  return {
+    hlae: fs.existsSync(path.join(hlae, "HLAE.exe")),
+    ffmpeg: fs.existsSync(path.join(hlae, "ffmpeg", "bin", "ffmpeg.exe")),
+    hlaeDir: hlae,
+  };
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    // Only this PC's browser: no other site (DNS rebinding) and no cross-site form posts.
+    const host = (req.headers.host ?? "").replace(/:\d+$/, "");
+    if (host !== "127.0.0.1" && host !== "localhost") return send(res, 403, { error: "forbidden" });
+    if (req.method !== "GET" && req.headers["x-autoclip"] !== "1") return send(res, 403, { error: "forbidden" });
+
+    const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+    const route = `${req.method} ${url.pathname}`;
+
+    if (route === "GET /api/events") {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+      const push = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      push("status", engine.status);
+      push("log", engine.recentLog());
+      const onStatus = (s: unknown) => push("status", s);
+      const onLog = (l: string) => push("log", [l]);
+      const onLibrary = () => push("library", {});
+      engine.on("status", onStatus).on("log", onLog).on("library", onLibrary);
+      const ping = setInterval(() => res.write(": ping\n\n"), 20_000);
+      req.on("close", () => {
+        clearInterval(ping);
+        engine.off("status", onStatus).off("log", onLog).off("library", onLibrary);
+      });
+      return;
+    }
+    if (route === "GET /api/status") return send(res, 200, engine.status);
+    if (route === "GET /api/settings") {
+      const cfg = engine.cfg;
+      return send(res, 200, { settings: readSettings(), effective: { linkedSteamId: cfg.linkedSteamId, folders: cfg.watch.folders, outDir: cfg.record.outDir }, checks: checks(cfg) });
+    }
+    if (route === "PUT /api/settings") {
+      writeSettings(await body<Config>(req));
+      engine.reloadConfig();
+      return send(res, 200, { ok: true });
+    }
+    if (route === "GET /api/demos") return send(res, 200, engine.listDemos());
+    if (route === "POST /api/plan") {
+      const { file } = await body<{ file: string }>(req);
+      if (!/\.dem$/i.test(file) || !fs.existsSync(file)) return send(res, 400, { error: "Demo not found." });
+      return send(res, 200, engine.planDemo(file));
+    }
+    if (route === "POST /api/record") {
+      const { file, clipIds } = await body<{ file: string; clipIds: string[] | null }>(req);
+      if (!/\.dem$/i.test(file) || !fs.existsSync(file)) return send(res, 400, { error: "Demo not found." });
+      engine.enqueue(path.resolve(file), clipIds);
+      return send(res, 200, { ok: true });
+    }
+    if (route === "POST /api/watch") {
+      const { on, backlog } = await body<{ on: boolean; backlog?: number }>(req);
+      engine.setWatching(on, backlog ?? 0);
+      return send(res, 200, engine.status);
+    }
+    if (route === "POST /api/stop") {
+      engine.stop();
+      return send(res, 200, engine.status);
+    }
+    if (route === "POST /api/forget") {
+      engine.forget((await body<{ file: string }>(req)).file);
+      return send(res, 200, { ok: true });
+    }
+    if (route === "GET /api/library") return send(res, 200, engine.library());
+    if (route === "DELETE /api/clips") {
+      engine.deleteClip(url.searchParams.get("file") ?? "");
+      return send(res, 200, { ok: true });
+    }
+    if (route === "POST /api/reveal") {
+      const { clip, file } = await body<{ clip?: string; file?: string }>(req);
+      const target = clip ? clipPath(clip) : file && fs.existsSync(file) ? file : engine.cfg.record.outDir;
+      fs.mkdirSync(engine.cfg.record.outDir, { recursive: true });
+      reveal(target);
+      return send(res, 200, { ok: true });
+    }
+    if (route === "POST /api/pick") {
+      const { kind } = await body<{ kind: "folder" | "demo" }>(req);
+      return send(res, 200, { path: await dialog(kind) });
+    }
+    if (req.method === "GET" && url.pathname.startsWith("/media/")) {
+      const file = clipPath(decodeURIComponent(url.pathname.slice("/media/".length)));
+      if (!fs.existsSync(file)) return send(res, 404, { error: "Not found." });
+      return serveFile(req, res, file, "video/mp4");
+    }
+    if (req.method === "GET" && !url.pathname.startsWith("/api/")) {
+      const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+      const file = path.resolve(UI, rel);
+      if (!file.startsWith(UI + path.sep) || !fs.existsSync(file)) return send(res, 404, { error: "Not found." });
+      res.writeHead(200, { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream", "cache-control": "no-store" });
+      return fs.createReadStream(file).pipe(res);
+    }
+    send(res, 404, { error: "Not found." });
+  } catch (e) {
+    engine.log(`API error: ${(e as Error).message}`);
+    if (!res.headersSent) send(res, 500, { error: (e as Error).message });
+  }
+});
+
+server.on("error", (e: NodeJS.ErrnoException) => {
+  if (e.code === "EADDRINUSE") {
+    console.log(`Already running: http://127.0.0.1:${PORT}`);
+    if (!process.argv.includes("--no-open")) spawn("cmd", ["/c", "start", "", `http://127.0.0.1:${PORT}`], { detached: true, stdio: "ignore" }).unref();
+    process.exit(0);
+  }
+  throw e;
+});
+
+server.listen(PORT, "127.0.0.1", () => {
+  const url = `http://127.0.0.1:${PORT}`;
+  engine.log(`cs2-autoclip on ${url}`);
+  if (!process.argv.includes("--no-open")) spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore" }).unref();
+  void engine.run();
+});
