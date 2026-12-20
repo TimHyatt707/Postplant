@@ -99,7 +99,8 @@ port; the recorder plays the demo, follows each clip's player, records each part
 into one MP4 under `clips\<demo>\`, listed in that folder's `clips.json`.
 
 **On screen in clips** (Settings) picks what of CS2's screen shows: HUD (scoreboard bar, health,
-money, weapon list), radar, kill feed, crosshair, weapon, teammate names, target name, x-ray
+money, weapon list), radar, kill feed (optionally with kills that stay up for the whole clip, and
+only the clipped player's kills, via HLAE's `mirv_deathmsg`), crosshair, weapon, teammate names, target name, x-ray
 outlines, FPS/ping (with the TrueView notice and build info) and the demo playback bar, with
 presets *As in game*, *Kill feed only* and *Clean*. These are console settings, changed only
 through the console and set back the same way before CS2 quits: CS2 saves its settings on quit

@@ -98,6 +98,10 @@ export interface HudOptions {
   hud: boolean;
   radar: boolean;
   killfeed: boolean;
+  /** Kills stay in the kill feed until the clip (or stitched part) ends instead of fading after a few seconds. */
+  killfeedStays: boolean;
+  /** Only the clipped player's kills in the kill feed. */
+  killfeedOnlyPlayer: boolean;
   crosshair: boolean;
   /** The gun and hands. */
   weapon: boolean;
@@ -142,6 +146,8 @@ const DEFAULTS: Config = {
       hud: true,
       radar: true,
       killfeed: true,
+      killfeedStays: true,
+      killfeedOnlyPlayer: false,
       crosshair: true,
       weapon: true,
       teamNames: true,

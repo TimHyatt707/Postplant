@@ -1,6 +1,6 @@
 [package]
 name = "cs2-autoclip"
-version = "0.2.0"
+version = "0.3.0"
 description = "CS2 Autoclip: highlight clips from CS2 demos"
 edition = "2021"
 publish = false

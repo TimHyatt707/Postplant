@@ -186,4 +186,5 @@ html, body { overflow-x: hidden; }
   .row label.l { width: 100%; }
   table { display: block; overflow-x: auto; }
 }
-.hud-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); column-gap: 18px; }
+.hud-grid { display: block; }
+.hud-grid .row.sub { padding-left: 26px; margin: 0; font-size: inherit; color: inherit; }

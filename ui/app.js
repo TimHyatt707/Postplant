@@ -477,6 +477,8 @@ const HUD_PARTS = [
   ["hud", "HUD", "scoreboard bar, health, armor, money, weapon list"],
   ["radar", "Radar", ""],
   ["killfeed", "Kill feed", ""],
+  ["killfeedStays", "Kills stay up", "for the whole clip instead of fading after a few seconds", "killfeed"],
+  ["killfeedOnlyPlayer", "Only the player's kills", "in the kill feed", "killfeed"],
   ["crosshair", "Crosshair", ""],
   ["weapon", "Weapon", "the gun and hands"],
   ["teamNames", "Teammate names", "over their heads"],
@@ -486,9 +488,9 @@ const HUD_PARTS = [
   ["playbackBar", "Demo playback bar", ""],
 ];
 const HUD_PRESETS = {
-  "As in game": { playbackBar: false, hud: true, radar: true, killfeed: true, crosshair: true, weapon: true, teamNames: true, targetNames: true, xray: false, stats: false },
-  "Kill feed only": { playbackBar: false, hud: false, radar: false, killfeed: true, crosshair: true, weapon: true, teamNames: false, targetNames: false, xray: false, stats: false },
-  Clean: { playbackBar: false, hud: false, radar: false, killfeed: false, crosshair: false, weapon: true, teamNames: false, targetNames: false, xray: false, stats: false },
+  "As in game": { playbackBar: false, hud: true, radar: true, killfeed: true, killfeedStays: false, killfeedOnlyPlayer: false, crosshair: true, weapon: true, teamNames: true, targetNames: true, xray: false, stats: false },
+  "Kill feed only": { playbackBar: false, hud: false, radar: false, killfeed: true, killfeedStays: true, killfeedOnlyPlayer: true, crosshair: true, weapon: true, teamNames: false, targetNames: false, xray: false, stats: false },
+  Clean: { playbackBar: false, hud: false, radar: false, killfeed: false, killfeedStays: false, killfeedOnlyPlayer: false, crosshair: false, weapon: true, teamNames: false, targetNames: false, xray: false, stats: false },
 };
 
 function hudSection() {
@@ -509,7 +511,9 @@ function hudSection() {
     h(
       "div",
       { class: "hud-grid" },
-      HUD_PARTS.map(([key, label, note]) => h("div", { class: "row" }, check(`record.hud.${key}`, label), note ? h("span", { class: "note" }, note) : null)),
+      HUD_PARTS.map(([key, label, note, parent]) =>
+        parent && !hud[parent] ? null : h("div", { class: "row" + (parent ? " sub" : "") }, check(`record.hud.${key}`, label), note ? h("span", { class: "note" }, note) : null),
+      ),
     ),
   );
 }

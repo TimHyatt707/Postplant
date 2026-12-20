@@ -343,6 +343,8 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
     await sleep(3000);
 
     for (const [name, value] of hudCvars(opts.hud)) await change(name, value);
+    // HLAE's kill feed controls (its own state, not saved by CS2): a long lifetime keeps kills up.
+    if (opts.hud.killfeed && opts.hud.killfeedStays) await run(con, "mirv_deathmsg lifetime 600");
     const setup = [
       "demo_pause",
       "engine_no_focus_sleep 0",
@@ -365,6 +367,14 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
       log(`[${ci + 1}/${plan.clips.length}] ${clip.title}`);
       const parts: string[] = [];
       const seenBefore = new Set(fs.readdirSync(rawDir));
+      if (opts.hud.killfeed) {
+        // The clipped player's kills get CS2's "your kill" outline; others can be left out.
+        await run(con, "mirv_deathmsg filter clear");
+        if (/^\d{17}$/.test(clip.steamid)) {
+          await run(con, `mirv_deathmsg localPlayer x${clip.steamid}`);
+          if (opts.hud.killfeedOnlyPlayer) await run(con, `mirv_deathmsg filter add attackerMatch=!x${clip.steamid} block=1`);
+        }
+      }
       for (const [pi, part] of clip.parts.entries()) {
         const seen = new Set(fs.existsSync(rawDir) ? fs.readdirSync(rawDir) : []);
         const endTag = `AUTOCLIP_END_${ci}_${pi}`;
@@ -417,6 +427,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
     }
   } finally {
     con.send("mirv_cmd clear");
+    for (const c of ["mirv_deathmsg filter clear", "mirv_deathmsg lifetime default", "mirv_deathmsg localPlayer default"]) con.send(c);
     if (restoreCvars.size) {
       try {
         for (const [name, value] of restoreCvars) await run(con, `${name} ${value}`);
