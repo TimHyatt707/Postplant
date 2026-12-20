@@ -44,7 +44,7 @@ button.primary { background: linear-gradient(135deg, var(--t), #ffc867); color: 
 button.primary:hover:not(:disabled) { background: linear-gradient(135deg, #ffb53d, #ffd78a); }
 button.danger { color: var(--bad); }
 button.link { background: none; border: none; padding: 0; color: var(--accent); }
-input[type=text], input[type=number], select {
+input[type=text], input[type=password], input[type=number], select {
   background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px;
 }
 input[type=number] { width: 80px; }
@@ -141,7 +141,8 @@ td.actions button + button { margin-left: 6px; }
 .folder { display: flex; align-items: center; gap: 8px; padding: 6px 0; flex-wrap: wrap; min-width: 0; }
 .folder code { flex: 1 1 240px; min-width: 0; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ok { color: var(--good); }
-.missing { color: var(--bad); }
+.missing, span.bad { color: var(--bad); }
+input.wide { flex: 1 1 260px; min-width: 0; max-width: 420px; }
 .savebar { position: sticky; bottom: 0; display: flex; gap: 10px; align-items: center; padding: 14px 0; background: linear-gradient(transparent, rgba(6, 8, 12, 0.92) 35%); }
 input[type=range] { width: 200px; accent-color: var(--accent); }
 

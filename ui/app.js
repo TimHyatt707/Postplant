@@ -464,6 +464,67 @@ const RES_PRESETS = [
   ["1024x768", "1024 × 768 (4:3 stretched)"],
 ];
 
+function text(path, attrs = {}) {
+  return h("input", { type: "text", value: get(path) ?? "", spellcheck: false, autocomplete: "off", oninput: (e) => (keys(path).obj[keys(path).last] = e.target.value), onchange: () => renderSettings(), ...attrs });
+}
+function keys(path) {
+  const k = path.split(".");
+  const last = k.pop();
+  return { obj: k.reduce((o, x) => o[x], draft), last };
+}
+
+/** Result of the last "Test" of the match bot address and token. */
+let botTest = null;
+
+function botSection() {
+  const b = draft.bot;
+  const live = state.status?.bot;
+  return h(
+    "div",
+    { class: "section" },
+    h("h3", {}, "Match bot"),
+    h(
+      "p",
+      { class: "hint" },
+      "Optional. Clips the matches the CS2 2D viewer's match bot downloads, also when it runs on another computer. Matches played after you turn Watch on are fetched and clipped; the bot keeps its own copies.",
+    ),
+    h("div", { class: "row" }, check("bot.enabled", "Use the match bot")),
+    b.enabled
+      ? [
+          h("div", { class: "row" }, h("label", { class: "l" }, "Address"), text("bot.url", { placeholder: "http://192.168.1.20:8730", class: "wide" })),
+          h("div", { class: "row" }, h("span", { class: "note" }, "The bot built into the 2D viewer app answers at http://127.0.0.1:8731 while the viewer is open.")),
+          h("div", { class: "row" }, h("label", { class: "l" }, "Bot token"), text("bot.token", { type: "password", placeholder: "BOT_TOKEN from the bot's .env", class: "wide" })),
+          h("div", { class: "row" }, h("span", { class: "note" }, "The same token the viewer uses for the bot (48 characters). Not a Steam Web API key.")),
+          h("div", { class: "row" }, check("bot.deleteDemos", "Delete fetched demos once they're clipped")),
+          h(
+            "div",
+            { class: "row" },
+            h(
+              "button",
+              {
+                onclick: async () => {
+                  botTest = { pending: true };
+                  renderSettings();
+                  botTest = await api("POST", "/api/bot/test", { url: b.url, token: b.token }).catch((e) => ({ ok: false, error: e.message }));
+                  renderSettings();
+                },
+                disabled: !b.url || !b.token || botTest?.pending,
+              },
+              botTest?.pending ? "Testing…" : "Test",
+            ),
+            botTest && !botTest.pending
+              ? botTest.ok
+                ? h("span", { class: "ok" }, `Connected: following ${plural(botTest.players, "player")}, ${plural(botTest.demos, "demo")} downloaded${botTest.connected ? "" : " (the bot isn't logged in to Steam right now)"}`)
+                : h("span", { class: "bad" }, botTest.error)
+              : live && !live.ok
+                ? h("span", { class: "bad" }, `Last check: ${live.error}`)
+                : null,
+          ),
+        ]
+      : null,
+  );
+}
+
 /** The clips folder as it will be once saved (the default "clips" lives next to the app). */
 function outDirShown(eff) {
   if (draft.record.outDir === state.settings.settings.record.outDir) return eff.outDir;
@@ -526,6 +587,7 @@ function renderSettings() {
         h("div", { class: "row" }, h("label", { class: "l" }, "Check every"), num("watch.pollMinutes", 1, 60), h("span", { class: "note" }, "minutes")),
         h("div", { class: "row" }, h("label", { class: "l" }, "Clips per match when watching"), num("watch.maxClipsPerMatch", 0, 50), h("span", { class: "note" }, "best first; 0 = all")),
       ),
+      botSection(),
       h(
         "div",
         { class: "section" },

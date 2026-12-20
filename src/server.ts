@@ -5,6 +5,7 @@ import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { ROOT, readSettings, writeSettings, type Config } from "./config.ts";
 import { Engine } from "./engine.ts";
+import { botStatus } from "./bot.ts";
 
 const PORT = Number(process.env.AUTOCLIP_PORT ?? 8740);
 const UI = path.join(ROOT, "ui");
@@ -142,6 +143,22 @@ const server = http.createServer(async (req, res) => {
     if (route === "POST /api/forget") {
       engine.forget((await body<{ file: string }>(req)).file);
       return send(res, 200, { ok: true });
+    }
+    if (route === "POST /api/bot/test") {
+      // Checks the address and token typed in Settings, before they're saved.
+      const { url: botUrl, token } = await body<{ url: string; token: string }>(req);
+      if (!/^https?:\/\/[^\s]+$/i.test(botUrl?.trim() ?? "")) return send(res, 200, { ok: false, error: "The address should look like http://192.168.1.20:8730." });
+      try {
+        const st = await botStatus(botUrl, token ?? "");
+        return send(res, 200, {
+          ok: true,
+          connected: st.connected,
+          players: st.players.length,
+          demos: st.matches.filter((m) => m.status === "downloaded").length,
+        });
+      } catch (e) {
+        return send(res, 200, { ok: false, error: (e as Error).message });
+      }
     }
     if (route === "GET /api/library") return send(res, 200, engine.library());
     if (route === "DELETE /api/clips") {

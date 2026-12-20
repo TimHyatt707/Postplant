@@ -31,6 +31,15 @@ Clips focus on the account last logged in to Steam on this PC; set `linkedSteamI
 
 The page only answers this PC (127.0.0.1).
 
+## Match bot
+
+Optional (Settings → Match bot): give the address and BOT_TOKEN of the match bot the CS2 2D viewer
+sets up (on another computer, or the viewer's built-in one at http://127.0.0.1:8731). While Watch
+is on, matches the bot downloads that were played after Watch was turned on are fetched into
+`bot-demos` (next to the settings) and clipped like any other demo. **Test** checks the address
+and token before saving. Fetched demos are deleted once clipped unless you untick that; the bot
+keeps its own copy either way.
+
 ## Desktop app
 
 The Windows app (Tauri) wraps the same page in its own window with a tray icon. It ships its own

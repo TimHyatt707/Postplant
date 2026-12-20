@@ -8,6 +8,7 @@ import { buildPlan } from "./plan.ts";
 import { demoMap } from "./parse.ts";
 import { cs2Running, recordPlan, readLibraryIndex, type ClipRecord } from "./record.ts";
 import type { Clip } from "./highlights.ts";
+import { BOT_DEMOS, botEnabled, fetchNewBotDemos } from "./bot.ts";
 
 
 export type JobStatus = "done" | "no-clips" | "failed" | "skipped";
@@ -28,6 +29,8 @@ interface WatchState {
   jobs: Record<string, Job>;
   /** Watching on or off, remembered between runs. */
   watching?: boolean;
+  /** Match ids already fetched from the match bot. */
+  botFetched?: string[];
 }
 
 export type Phase = "idle" | "checking" | "planning" | "recording" | "waiting-cs2" | "stopping";
@@ -41,6 +44,8 @@ export interface Status {
   queue: { demo: string; clips: number | "auto" }[];
   lastCheck: number | null;
   error: string | null;
+  /** The match bot link: null when it's off. */
+  bot: { ok: boolean; error: string | null; at: number } | null;
 }
 
 export interface DemoInfo {
@@ -94,7 +99,7 @@ export class Engine extends EventEmitter {
     super();
     this.cfg = loadConfig();
     this.st = this.loadState();
-    this.status = { phase: "idle", watching: this.st.watching ?? false, demo: null, clip: null, queue: [], lastCheck: null, error: null };
+    this.status = { phase: "idle", watching: this.st.watching ?? false, demo: null, clip: null, queue: [], lastCheck: null, error: null, bot: null };
   }
 
   private loadState(): WatchState {
@@ -131,6 +136,7 @@ export class Engine extends EventEmitter {
   reloadConfig(): void {
     this.cfg = loadConfig();
     this.log("settings saved");
+    if (!botEnabled(this.cfg)) this.setStatus({ bot: null });
     this.poke();
   }
 
@@ -154,7 +160,9 @@ export class Engine extends EventEmitter {
 
   listDemos(): DemoInfo[] {
     const out: DemoInfo[] = [];
-    for (const dir of demoDirs(this.cfg.watch.folders)) {
+    const dirs = demoDirs(this.cfg.watch.folders);
+    if (botEnabled(this.cfg) && fs.existsSync(BOT_DEMOS) && !dirs.includes(path.resolve(BOT_DEMOS))) dirs.push(path.resolve(BOT_DEMOS));
+    for (const dir of dirs) {
       for (const name of fs.readdirSync(dir)) {
         if (!/\.dem$/i.test(name)) continue;
         const file = path.join(dir, name);
@@ -243,6 +251,23 @@ export class Engine extends EventEmitter {
     this.saveState();
   }
 
+  /** Fetches matches the bot downloaded since watching began. */
+  private async syncBot(): Promise<void> {
+    const fetched = new Set(this.st.botFetched ?? []);
+    try {
+      const got = await fetchNewBotDemos(this.cfg, this.st.since, fetched, (s) => this.log(s));
+      if (got.length) {
+        this.st.botFetched = [...fetched, ...got];
+        this.saveState();
+      }
+      this.setStatus({ bot: { ok: true, error: null, at: Date.now() } });
+    } catch (e) {
+      const error = (e as Error).message;
+      if (this.status.bot?.error !== error) this.log(`match bot: ${error}`);
+      this.setStatus({ bot: { ok: false, error, at: Date.now() } });
+    }
+  }
+
   private async runTask(t: Task): Promise<void> {
     const prev = this.st.jobs[t.demo];
     this.setStatus({ phase: "planning", demo: t.demo, clip: null, error: null });
@@ -260,6 +285,11 @@ export class Engine extends EventEmitter {
         job.status = "done";
       }
       this.st.jobs[t.demo] = job;
+      // The bot keeps its own copy of the demo.
+      if (this.cfg.bot.deleteDemos && path.dirname(path.resolve(t.demo)) === path.resolve(BOT_DEMOS) && !this.stopRequested) {
+        fs.rmSync(t.demo, { force: true });
+        this.log(`match bot: deleted the fetched demo ${path.basename(t.demo)}`);
+      }
     } catch (e) {
       const attempts = (prev?.attempts ?? 0) + 1;
       const error = (e as Error).message;
@@ -276,6 +306,7 @@ export class Engine extends EventEmitter {
     for (;;) {
       if (this.st.watching && Date.now() >= nextCheck) {
         this.setStatus({ phase: "checking" });
+        if (botEnabled(this.cfg)) await this.syncBot();
         try {
           this.scan();
         } catch (e) {

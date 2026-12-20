@@ -42,6 +42,18 @@ export interface Config {
   stitchGapSec: number;
   record: RecordOptions;
   watch: WatchOptions;
+  bot: BotOptions;
+}
+
+/** Optional link to the match bot the CS2 2D viewer sets up. */
+export interface BotOptions {
+  enabled: boolean;
+  /** The bot's API, e.g. http://192.168.1.20:8730 (or http://127.0.0.1:8731 for the viewer's built-in bot). */
+  url: string;
+  /** The bot's BOT_TOKEN. */
+  token: string;
+  /** Delete a demo fetched from the bot once its clips are recorded (the bot keeps its own copy). */
+  deleteDemos: boolean;
 }
 
 export interface WatchOptions {
@@ -111,6 +123,12 @@ const DEFAULTS: Config = {
     pollMinutes: 2,
     maxClipsPerMatch: 0,
   },
+  bot: {
+    enabled: false,
+    url: "",
+    token: "",
+    deleteDemos: true,
+  },
 };
 
 export const CONFIG_FILE = path.join(DATA, "config.json");
@@ -129,6 +147,7 @@ export function readSettings(file = CONFIG_FILE): Config {
     include: { ...DEFAULTS.include, ...raw.include },
     record: { ...DEFAULTS.record, ...raw.record },
     watch: { ...DEFAULTS.watch, ...raw.watch },
+    bot: { ...DEFAULTS.bot, ...raw.bot },
   };
 }
 
