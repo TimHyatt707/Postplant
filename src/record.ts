@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
-import { CS2_DIR, STEAM, type RecordOptions } from "./config.ts";
+import { CS2_DIR, DATA, STEAM, type HudOptions, type RecordOptions } from "./config.ts";
 import type { Clip } from "./highlights.ts";
 import { NetCon, sleep } from "./netcon.ts";
 
@@ -107,6 +107,61 @@ async function waitForGame(con: NetCon, log: Log): Promise<void> {
     }
   }
   log("CS2 console connected");
+}
+
+/**
+ * The console settings behind each HUD switch. Applied through the console only and set back the
+ * same way before CS2 quits: CS2 saves (and Steam Cloud syncs) its settings on quit, so files can't
+ * simply be restored afterwards.
+ */
+export function hudCvars(h: HudOptions): [string, string][] {
+  const out: [string, string][] = [
+    // Movie-making mode: everything but the crosshair and kill feed goes; the rest is forced back below.
+    ["cl_draw_only_deathnotices", h.hud ? "false" : "true"],
+    ["cl_drawhud_force_radar", h.radar ? (h.hud ? "0" : "1") : "-1"],
+    ["cl_drawhud_force_deathnotices", h.killfeed ? "0" : "-1"],
+    ["cl_drawhud_force_teamid_overhead", h.teamNames ? (h.hud ? "0" : "1") : "-1"],
+    ["crosshair", h.crosshair ? "true" : "false"],
+    ["r_drawviewmodel", h.weapon ? "true" : "false"],
+    ["hud_showtargetid", h.targetNames ? "true" : "false"],
+    ["spec_show_xray", h.xray ? "1" : "0"],
+  ];
+  if (!h.stats) {
+    for (const c of [
+      "cl_hud_telemetry_frametime_show",
+      "cl_hud_telemetry_ping_show",
+      "cl_hud_telemetry_net_misdelivery_show",
+      "cl_hud_telemetry_net_quality_graph_show",
+      "cl_hud_telemetry_serverrecvmargin_graph_show",
+      "cl_showfps",
+      "cl_trueview_show_status",
+      "r_show_build_info",
+    ])
+      out.push([c, "0"]);
+  }
+  return out;
+}
+
+/** Settings changed for a recording and not yet set back (survives a crash or a killed service). */
+const PENDING_RESTORE = path.join(DATA, "cs2-settings-to-restore.json");
+
+function readPendingRestore(): Record<string, string> {
+  try {
+    return JSON.parse(fs.readFileSync(PENDING_RESTORE, "utf8")) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+function writePendingRestore(values: Map<string, string>): void {
+  fs.mkdirSync(path.dirname(PENDING_RESTORE), { recursive: true });
+  fs.writeFileSync(PENDING_RESTORE, JSON.stringify(Object.fromEntries(values), null, 2));
+}
+
+/** Same value, as CS2 prints it (true/false/1/0, 0.500000/0.5). */
+function sameValue(a: string, b: string): boolean {
+  const n = (v: string) => (v === "true" ? "1" : v === "false" ? "0" : /^-?[\d.]+$/.test(v) ? String(Number(v)) : v);
+  return n(a) === n(b);
 }
 
 function quote(s: string): string {
@@ -260,23 +315,37 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
   const prefix = perMatch ? "" : `${matchStamp(demoTime)} ${mapLabel(plan.map)} `;
   fs.mkdirSync(rawDir, { recursive: true });
   const written: string[] = [];
-  // Saved player settings we change while recording, put back at the end.
-  const restoreCvars = new Map<string, string>();
+  // The player's own settings we change while recording, put back at the end. Values left over from
+  // an interrupted run are the player's real ones, so they win over what the console says now.
+  const restoreCvars = new Map<string, string>(Object.entries(readPendingRestore()));
+  if (restoreCvars.size) log(`setting back ${restoreCvars.size} CS2 settings left changed by an interrupted recording`);
+  /** Changes a setting for the recording, remembering the player's value first. */
+  const change = async (name: string, value: string): Promise<void> => {
+    if (!restoreCvars.has(name)) {
+      const now = await getCvar(con, name);
+      if (now === null) {
+        log(`couldn't read ${name}; leaving it as it is`);
+        return;
+      }
+      if (sameValue(now, value)) return;
+      restoreCvars.set(name, now);
+      writePendingRestore(restoreCvars);
+    }
+    await run(con, `${name} ${value}`);
+  };
   try {
-    const xray = await getCvar(con, "spec_show_xray");
-    if (xray !== null && xray !== "0") restoreCvars.set("spec_show_xray", xray);
     // The playback bar setting is read when a demo loads.
-    if (opts.hideDemoUi) await run(con, "demo_ui_mode 0");
+    await change("demo_ui_mode", opts.hud.playbackBar ? "2" : "0");
     log(`loading ${demoRel}`);
     const loaded = con.waitFor(/Demo Skipping finished|received full update/i, 180_000);
     con.send(`playdemo ${quote(demoRel.replace(/\.dem$/, ""))}`);
     await loaded;
     await sleep(3000);
 
+    for (const [name, value] of hudCvars(opts.hud)) await change(name, value);
     const setup = [
       "demo_pause",
       "engine_no_focus_sleep 0",
-      "spec_show_xray 0",
       `mirv_streams record name ${quote(rawDir)}`,
       "mirv_streams record screen enabled 1",
       `mirv_streams settings add ffmpeg autoclip "-c:v libx264 -pix_fmt yuv420p -preset veryfast -crf ${opts.crf} {QUOTE}{AFX_OUTPUT_FILE}{QUOTE}"`,
@@ -348,7 +417,14 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
     }
   } finally {
     con.send("mirv_cmd clear");
-    for (const [name, value] of restoreCvars) con.send(`${name} ${value}`);
+    if (restoreCvars.size) {
+      try {
+        for (const [name, value] of restoreCvars) await run(con, `${name} ${value}`);
+        fs.rmSync(PENDING_RESTORE, { force: true });
+      } catch {
+        log("couldn't set CS2's settings back; they will be on the next recording");
+      }
+    }
     if (launched) {
       con.send("quit");
       for (let i = 0; i < 60 && cs2Running(); i++) await sleep(1000);

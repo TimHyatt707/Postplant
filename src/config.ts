@@ -86,8 +86,29 @@ export interface RecordOptions {
   fps: number;
   /** x264 quality, lower = better and bigger. */
   crf: number;
-  /** Hide the demo playback bar. */
-  hideDemoUi: boolean;
+  /** What of CS2's HUD shows in clips. */
+  hud: HudOptions;
+}
+
+/** Each part of CS2's screen that can be shown or hidden in clips (true = shown). */
+export interface HudOptions {
+  /** The demo playback bar along the bottom. */
+  playbackBar: boolean;
+  /** Scoreboard bar along the top, health / armor / money, weapon list. */
+  hud: boolean;
+  radar: boolean;
+  killfeed: boolean;
+  crosshair: boolean;
+  /** The gun and hands. */
+  weapon: boolean;
+  /** Names and equipment over teammates' heads. */
+  teamNames: boolean;
+  /** The name of the player under the crosshair. */
+  targetNames: boolean;
+  /** Outlines of players through walls. */
+  xray: boolean;
+  /** FPS / ping readouts, the TrueView notice and the build info in the corner. */
+  stats: boolean;
 }
 
 const DEFAULTS: Config = {
@@ -116,7 +137,18 @@ const DEFAULTS: Config = {
     height: 1080,
     fps: 60,
     crf: 20,
-    hideDemoUi: true,
+    hud: {
+      playbackBar: false,
+      hud: true,
+      radar: true,
+      killfeed: true,
+      crosshair: true,
+      weapon: true,
+      teamNames: true,
+      targetNames: true,
+      xray: false,
+      stats: false,
+    },
   },
   watch: {
     folders: [],
@@ -145,10 +177,18 @@ export function readSettings(file = CONFIG_FILE): Config {
     ...DEFAULTS,
     ...raw,
     include: { ...DEFAULTS.include, ...raw.include },
-    record: { ...DEFAULTS.record, ...raw.record },
+    record: readRecord(raw.record),
     watch: { ...DEFAULTS.watch, ...raw.watch },
     bot: { ...DEFAULTS.bot, ...raw.bot },
   };
+}
+
+function readRecord(raw: (Partial<RecordOptions> & { hideDemoUi?: boolean }) | undefined): RecordOptions {
+  const { hideDemoUi, ...rest } = raw ?? {};
+  const hud = { ...DEFAULTS.record.hud, ...rest.hud };
+  // Older settings had only this one switch.
+  if (hideDemoUi === false && !rest.hud) hud.playbackBar = true;
+  return { ...DEFAULTS.record, ...rest, hud };
 }
 
 export function writeSettings(cfg: Config, file = CONFIG_FILE): void {

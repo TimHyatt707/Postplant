@@ -473,6 +473,47 @@ function keys(path) {
   return { obj: k.reduce((o, x) => o[x], draft), last };
 }
 
+const HUD_PARTS = [
+  ["hud", "HUD", "scoreboard bar, health, armor, money, weapon list"],
+  ["radar", "Radar", ""],
+  ["killfeed", "Kill feed", ""],
+  ["crosshair", "Crosshair", ""],
+  ["weapon", "Weapon", "the gun and hands"],
+  ["teamNames", "Teammate names", "over their heads"],
+  ["targetNames", "Target name", "the player under the crosshair"],
+  ["xray", "X-ray outlines", "players through walls"],
+  ["stats", "FPS and ping", "plus the TrueView notice and build info in the corners"],
+  ["playbackBar", "Demo playback bar", ""],
+];
+const HUD_PRESETS = {
+  "As in game": { playbackBar: false, hud: true, radar: true, killfeed: true, crosshair: true, weapon: true, teamNames: true, targetNames: true, xray: false, stats: false },
+  "Kill feed only": { playbackBar: false, hud: false, radar: false, killfeed: true, crosshair: true, weapon: true, teamNames: false, targetNames: false, xray: false, stats: false },
+  Clean: { playbackBar: false, hud: false, radar: false, killfeed: false, crosshair: false, weapon: true, teamNames: false, targetNames: false, xray: false, stats: false },
+};
+
+function hudSection() {
+  const hud = draft.record.hud;
+  const preset = Object.entries(HUD_PRESETS).find(([, p]) => HUD_PARTS.every(([k]) => p[k] === hud[k]))?.[0];
+  return h(
+    "div",
+    { class: "section" },
+    h("h3", {}, "On screen in clips"),
+    h("p", { class: "hint" }, "Which parts of CS2's screen show in recorded clips. Your own CS2 settings are put back after each recording."),
+    h(
+      "div",
+      { class: "row chips" },
+      Object.keys(HUD_PRESETS).map((name) =>
+        h("button", { class: "chip" + (preset === name ? " active" : ""), onclick: () => set("record.hud", { ...HUD_PRESETS[name] }) }, name),
+      ),
+    ),
+    h(
+      "div",
+      { class: "hud-grid" },
+      HUD_PARTS.map(([key, label, note]) => h("div", { class: "row" }, check(`record.hud.${key}`, label), note ? h("span", { class: "note" }, note) : null)),
+    ),
+  );
+}
+
 /** Result of the last "Test" of the match bot address and token. */
 let botTest = null;
 
@@ -659,7 +700,6 @@ function renderSettings() {
           h("input", { type: "range", min: 14, max: 30, value: 44 - draft.record.crf, onchange: (e) => set("record.crf", 44 - Number(e.target.value)) }),
           h("span", { class: "note" }, draft.record.crf <= 18 ? "very high, big files" : draft.record.crf <= 22 ? "high" : draft.record.crf <= 26 ? "medium, smaller files" : "low, small files"),
         ),
-        h("div", { class: "row" }, check("record.hideDemoUi", "Hide the demo playback bar")),
         h(
           "div",
           { class: "row" },
@@ -668,6 +708,7 @@ function renderSettings() {
         ),
 
       ),
+      hudSection(),
       h(
         "div",
         { class: "section" },

@@ -96,8 +96,17 @@ Smaller moments inside a multikill or clutch become tags of that clip. Moments f
 
 CS2 is started through HLAE with `-insecure` (VAC off for that session only) and a remote console
 port; the recorder plays the demo, follows each clip's player, records each part and joins them
-into one MP4 under `clips\<demo>\`, listed in that folder's `clips.json`. The demo bar and spectator x-ray are hidden while recording.
-CS2's video settings and your x-ray setting are put back afterwards.
+into one MP4 under `clips\<demo>\`, listed in that folder's `clips.json`.
+
+**On screen in clips** (Settings) picks what of CS2's screen shows: HUD (scoreboard bar, health,
+money, weapon list), radar, kill feed, crosshair, weapon, teammate names, target name, x-ray
+outlines, FPS/ping (with the TrueView notice and build info) and the demo playback bar, with
+presets *As in game*, *Kill feed only* and *Clean*. These are console settings, changed only
+through the console and set back the same way before CS2 quits: CS2 saves its settings on quit
+and Steam Cloud syncs some of them (the crosshair), so editing the files afterwards would be undone
+by the cloud. If a recording is cut off, the values still to set back are kept in
+`cs2-settings-to-restore.json` and set back at the start of the next recording.
+CS2's video settings are put back after it quits.
 
 - `record.resolution`: `"game"` records at your own in-game resolution and aspect ratio (4:3
   stretched and so on); `"fixed"` switches to `record.width` x `record.height` for the recording.
