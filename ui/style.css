@@ -188,3 +188,10 @@ html, body { overflow-x: hidden; }
 }
 .hud-grid { display: block; }
 .hud-grid .row.sub { padding-left: 26px; margin: 0; font-size: inherit; color: inherit; }
+.row.quality .qval { min-width: 120px; font-weight: 600; }
+details.advanced > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; }
+details.advanced > summary::-webkit-details-marker { display: none; }
+details.advanced > summary::before { content: "▸"; color: var(--dim); transition: transform .15s; }
+details.advanced[open] > summary::before { transform: rotate(90deg); }
+details.advanced > summary h3 { margin: 0; }
+input.mono { font-family: Consolas, monospace; font-size: 13px; max-width: none; }

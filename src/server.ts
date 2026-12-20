@@ -6,6 +6,8 @@ import { execFile, spawn } from "node:child_process";
 import { ROOT, readSettings, writeSettings, type Config } from "./config.ts";
 import { Engine } from "./engine.ts";
 import { botStatus } from "./bot.ts";
+import { ENCODER_LABELS, customArgsProblem, workingEncoders } from "./encode.ts";
+import { ffmpegPath } from "./record.ts";
 
 const PORT = Number(process.env.AUTOCLIP_PORT ?? 8740);
 const UI = path.join(ROOT, "ui");
@@ -115,9 +117,18 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { settings: readSettings(), effective: { linkedSteamId: cfg.linkedSteamId, folders: cfg.watch.folders, outDir: cfg.record.outDir }, checks: checks(cfg) });
     }
     if (route === "PUT /api/settings") {
-      writeSettings(await body<Config>(req));
+      const next = await body<Config>(req);
+      const problem = next.record?.customArgs?.trim() ? customArgsProblem(next.record.customArgs) : null;
+      if (problem) return send(res, 400, { error: `Custom ffmpeg options: ${problem}` });
+      if (next.record?.launchOptions?.includes('"')) return send(res, 400, { error: "Extra launch options can't contain double quotes." });
+      writeSettings(next);
       engine.reloadConfig();
       return send(res, 200, { ok: true });
+    }
+    if (route === "GET /api/encoders") {
+      const file = ffmpegPath(engine.cfg.record);
+      if (!fs.existsSync(file)) return send(res, 200, []);
+      return send(res, 200, (await workingEncoders(file)).map((e) => ({ ...e, label: ENCODER_LABELS[e.encoder] })));
     }
     if (route === "GET /api/demos") return send(res, 200, engine.listDemos());
     if (route === "POST /api/plan") {

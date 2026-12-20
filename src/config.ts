@@ -84,8 +84,16 @@ export interface RecordOptions {
   width: number;
   height: number;
   fps: number;
-  /** x264 quality, lower = better and bigger. */
+  /** Quality, lower = better and bigger: x264/x265's CRF, or a GPU encoder's constant quality. */
   crf: number;
+  /** H.264 (AVC) plays everywhere; H.265 (HEVC) is about as good at a smaller size. */
+  codec: "h264" | "hevc";
+  /** "cpu" (x264/x265) or a GPU's encoder: "amf" (AMD), "nvenc" (NVIDIA), "qsv" (Intel). */
+  encoder: "cpu" | "amf" | "nvenc" | "qsv";
+  /** Advanced: ffmpeg video options used instead of codec/encoder/quality (the output file is added). */
+  customArgs: string;
+  /** Advanced: extra CS2 launch options when the clipper starts CS2. */
+  launchOptions: string;
   /** What of CS2's HUD shows in clips. */
   hud: HudOptions;
 }
@@ -141,6 +149,10 @@ const DEFAULTS: Config = {
     height: 1080,
     fps: 60,
     crf: 20,
+    codec: "h264",
+    encoder: "cpu",
+    customArgs: "",
+    launchOptions: "",
     hud: {
       playbackBar: false,
       hud: true,

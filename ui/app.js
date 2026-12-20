@@ -473,6 +473,102 @@ function keys(path) {
   return { obj: k.reduce((o, x) => o[x], draft), last };
 }
 
+/** Encoders that work on this PC (null while checking). */
+let encoders;
+function loadEncoders() {
+  if (encoders !== undefined) return;
+  encoders = null;
+  api("GET", "/api/encoders")
+    .then((list) => (encoders = list))
+    .catch(() => (encoders = [{ encoder: "cpu", codecs: ["h264", "hevc"], label: "CPU (x264 / x265)" }]))
+    .finally(() => state.view === "settings" && renderSettings());
+}
+
+function qualityLabel(q) {
+  return q <= 16 ? "Near lossless" : q <= 19 ? "Very high" : q <= 23 ? "High" : q <= 26 ? "Medium" : "Low";
+}
+
+function encodingRows() {
+  loadEncoders();
+  const r = draft.record;
+  const custom = !!r.customArgs.trim();
+  const usable = encoders ?? [{ encoder: r.encoder, codecs: [r.codec], label: "Checking…" }];
+  const current = usable.find((e) => e.encoder === r.encoder);
+  return [
+    h(
+      "div",
+      { class: "row" },
+      h("label", { class: "l" }, "Codec"),
+      h(
+        "select",
+        { disabled: custom, onchange: (e) => set("record.codec", e.target.value) },
+        [
+          ["h264", "H.264 (AVC): plays everywhere"],
+          ["hevc", "H.265 (HEVC): smaller files, same quality"],
+        ].map(([v, l]) => h("option", { value: v, selected: r.codec === v, disabled: current && !current.codecs.includes(v) }, l)),
+      ),
+    ),
+    r.codec === "hevc" && !custom ? h("div", { class: "row" }, h("span", { class: "note" }, "Some older players and editors can't open H.265; Windows may need the free HEVC extension.")) : null,
+    h(
+      "div",
+      { class: "row" },
+      h("label", { class: "l" }, "Encoder"),
+      h(
+        "select",
+        { disabled: custom || !encoders, onchange: (e) => set("record.encoder", e.target.value) },
+        usable.map((e) => h("option", { value: e.encoder, selected: r.encoder === e.encoder }, e.label)),
+        encoders && !current ? h("option", { value: r.encoder, selected: true, disabled: true }, `${r.encoder} (not available on this PC)`) : null,
+      ),
+      h("span", { class: "note" }, "a GPU encoder records much faster, especially H.265"),
+    ),
+    h(
+      "div",
+      { class: "row quality" },
+      h("label", { class: "l" }, "Quality"),
+      h("span", { class: "note" }, "Smaller files"),
+      h("input", { type: "range", min: 14, max: 30, value: 44 - r.crf, disabled: custom, oninput: (e) => {
+        r.crf = 44 - Number(e.target.value);
+        e.target.parentElement.querySelector(".qval").textContent = `${qualityLabel(r.crf)} (${r.crf})`;
+      }, onchange: () => renderSettings() }),
+      h("span", { class: "note" }, "Better quality"),
+      h("b", { class: "qval" }, `${qualityLabel(r.crf)} (${r.crf})`),
+    ),
+    custom ? h("div", { class: "row" }, h("span", { class: "note" }, "Your custom ffmpeg options (Advanced) are used instead of these.")) : null,
+  ];
+}
+
+/** Whether Advanced is open (null: open only if something is set there). */
+let advancedOpen = null;
+
+function advancedSection() {
+  const r = draft.record;
+  const argsProblem = r.customArgs.includes('"') ? "Double quotes can't be used; write {QUOTE} where ffmpeg needs one." : /AFX_OUTPUT_FILE/.test(r.customArgs) ? "Leave out the output file; it's added for you." : null;
+  return h(
+    "details",
+    { class: "section advanced", open: advancedOpen ?? !!(r.customArgs.trim() || r.launchOptions.trim()), ontoggle: (e) => (advancedOpen = e.target.open) },
+    h("summary", {}, h("h3", {}, "Advanced")),
+    h("p", { class: "hint" }, "For ffmpeg and CS2 options the settings above don't cover. Leave empty to use the settings above."),
+    h("div", { class: "row" }, h("label", { class: "l" }, "Custom ffmpeg options")),
+    h("div", { class: "row" }, text("record.customArgs", { class: "wide mono", placeholder: "-c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p" })),
+    h(
+      "div",
+      { class: "row" },
+      argsProblem
+        ? h("span", { class: "bad" }, argsProblem)
+        : h("span", { class: "note" }, "Video options passed to HLAE's ffmpeg, replacing codec, encoder and quality. The output file is added; audio is added afterwards as AAC."),
+    ),
+    h("div", { class: "row" }, h("label", { class: "l" }, "Extra CS2 launch options")),
+    h("div", { class: "row" }, text("record.launchOptions", { class: "wide mono", placeholder: "-threads 8 +exec autoclip.cfg" })),
+    h(
+      "div",
+      { class: "row" },
+      r.launchOptions.includes('"')
+        ? h("span", { class: "bad" }, "Double quotes can't be used here.")
+        : h("span", { class: "note" }, "Added when the clipper starts CS2 (not when it reuses one that's already open)."),
+    ),
+  );
+}
+
 const HUD_PARTS = [
   ["hud", "HUD", "scoreboard bar, health, armor, money, weapon list"],
   ["radar", "Radar", ""],
@@ -588,7 +684,7 @@ function renderSettings() {
   const res = `${draft.record.width}x${draft.record.height}`;
   fill(view, 
     h("h2", {}, "Settings"),
-    h("p", { class: "sub" }, "Saved to config.json next to the app."),
+    h("p", { class: "sub" }, "Saved to config.json in the app's settings folder."),
     h(
       "div",
       { class: "settings" },
@@ -697,13 +793,7 @@ function renderSettings() {
             )
           : null,
         h("div", { class: "row" }, h("label", { class: "l" }, "Frame rate"), h("select", { onchange: (e) => set("record.fps", Number(e.target.value)) }, [30, 60, 120].map((f) => h("option", { value: f, selected: draft.record.fps === f }, `${f} fps`)))),
-        h(
-          "div",
-          { class: "row" },
-          h("label", { class: "l" }, "Quality"),
-          h("input", { type: "range", min: 14, max: 30, value: 44 - draft.record.crf, onchange: (e) => set("record.crf", 44 - Number(e.target.value)) }),
-          h("span", { class: "note" }, draft.record.crf <= 18 ? "very high, big files" : draft.record.crf <= 22 ? "high" : draft.record.crf <= 26 ? "medium, smaller files" : "low, small files"),
-        ),
+        encodingRows(),
         h(
           "div",
           { class: "row" },
@@ -713,6 +803,7 @@ function renderSettings() {
 
       ),
       hudSection(),
+      advancedSection(),
       h(
         "div",
         { class: "section" },

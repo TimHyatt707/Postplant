@@ -6,6 +6,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { CS2_DIR, DATA, STEAM, type HudOptions, type RecordOptions } from "./config.ts";
 import type { Clip } from "./highlights.ts";
 import { NetCon, sleep } from "./netcon.ts";
+import { customArgsProblem, videoArgs } from "./encode.ts";
 
 const DEFAULT_CS2 = path.join(CS2_DIR, "game/bin/win64/cs2.exe");
 
@@ -18,7 +19,7 @@ export interface PlanFile {
 
 type Log = (s: string) => void;
 
-function hlaeDir(opts: RecordOptions): string {
+function hlaeDir(opts: Pick<RecordOptions, "hlaeDir">): string {
   return opts.hlaeDir || path.join(os.homedir(), "Tools", "HLAE");
 }
 
@@ -62,6 +63,7 @@ function launch(opts: RecordOptions, cs2Exe: string, log: Log): void {
   const dir = hlaeDir(opts);
   const args = ["-steam", "-insecure", "-novid", "-console", `-netconport ${opts.netconPort}`];
   if (opts.resolution === "fixed") args.push("-fullscreen", `-w ${opts.width}`, `-h ${opts.height}`);
+  if (opts.launchOptions.trim()) args.push(opts.launchOptions.trim());
   log(`launching CS2 through HLAE (${opts.resolution === "fixed" ? `${opts.width}x${opts.height}` : "your game resolution"})`);
   // HLAE parses its own command line, so the inner quotes have to survive as written.
   const cmd = [
@@ -168,7 +170,7 @@ function quote(s: string): string {
   return `"${s.replace(/"/g, "'")}"`;
 }
 
-function ffmpegPath(opts: RecordOptions): string {
+export function ffmpegPath(opts: Pick<RecordOptions, "hlaeDir">): string {
   return path.join(hlaeDir(opts), "ffmpeg", "bin", "ffmpeg.exe");
 }
 
@@ -193,6 +195,29 @@ function findFile(dir: string, re: RegExp): string | null {
 
 function ffmpeg(opts: RecordOptions, args: string[]): void {
   execFileSync(ffmpegPath(opts), ["-y", "-hide_banner", "-loglevel", "error", ...args], { stdio: "inherit" });
+}
+
+/** True once the take's video file is complete (ffmpeg can read a frame from it). */
+function takeReadable(opts: RecordOptions, take: string): boolean {
+  const video = findFile(take, /\.mp4$/);
+  if (!video) return false;
+  try {
+    execFileSync(ffmpegPath(opts), ["-v", "error", "-i", video, "-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"], { stdio: "ignore", windowsHide: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** HLAE's ffmpeg finishes the file after recording ends; slow encoder settings take a while. */
+async function waitForTake(opts: RecordOptions, take: string, log: Log): Promise<void> {
+  const until = Date.now() + 10 * 60_000;
+  let said = false;
+  while (!takeReadable(opts, take)) {
+    if (Date.now() > until) throw new Error("the recorded video never finished encoding");
+    if (!said && (said = true)) log("  waiting for the encoder to finish the video");
+    await sleep(1000);
+  }
 }
 
 /** Video + WAV of one take -> an MP4 part. */
@@ -279,6 +304,9 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
   if (!fs.existsSync(path.join(hlaeDir(opts), "HLAE.exe"))) throw new Error(`HLAE not found in ${hlaeDir(opts)}`);
   if (!fs.existsSync(ffmpegPath(opts))) throw new Error(`HLAE has no ffmpeg at ${ffmpegPath(opts)}`);
   if (!plan.clips.length) return [];
+  const argsProblem = opts.customArgs.trim() ? customArgsProblem(opts.customArgs) : null;
+  if (argsProblem) throw new Error(`Custom ffmpeg options: ${argsProblem}`);
+  if (opts.launchOptions.includes('"')) throw new Error("Extra launch options can't contain double quotes.");
 
   const con = new NetCon(opts.netconPort);
   const saved = backupVideoConfigs();
@@ -350,7 +378,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
       "engine_no_focus_sleep 0",
       `mirv_streams record name ${quote(rawDir)}`,
       "mirv_streams record screen enabled 1",
-      `mirv_streams settings add ffmpeg autoclip "-c:v libx264 -pix_fmt yuv420p -preset veryfast -crf ${opts.crf} {QUOTE}{AFX_OUTPUT_FILE}{QUOTE}"`,
+      `mirv_streams settings add ffmpeg autoclip "${videoArgs(opts)} {QUOTE}{AFX_OUTPUT_FILE}{QUOTE}"`,
       "mirv_streams record screen settings autoclip",
       "mirv_streams record startMovieWav 1",
       `mirv_streams record fps ${opts.fps}`,
@@ -395,9 +423,10 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
         con.send(spec);
         await ended;
         con.send("demo_pause");
-        await sleep(2500); // let HLAE's ffmpeg finish the file
+        await sleep(1500);
         const take = newestTake(rawDir, seen);
         if (!take) throw new Error("recording made no take folder");
+        await waitForTake(opts, take, log);
         const partFile = path.join(rawDir, `${clip.id}-part${pi}.mp4`);
         muxTake(opts, take, partFile);
         parts.push(partFile);

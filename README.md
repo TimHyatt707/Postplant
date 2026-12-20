@@ -40,6 +40,15 @@ is on, matches the bot downloads that were played after Watch was turned on are 
 and token before saving. Fetched demos are deleted once clipped unless you untick that; the bot
 keeps its own copy either way.
 
+## Encoding
+
+Settings → Recording picks the codec (H.264 plays everywhere; H.265 gives smaller files at the same
+quality), the encoder (CPU x264/x265, or an AMD, NVIDIA or Intel GPU's; only the ones that work on
+this PC are offered) and the quality (one scale for every encoder). Under Advanced, your own ffmpeg
+video options can replace all three (no double quotes: write `{QUOTE}`; the output file is added),
+and extra CS2 launch options are added when the clipper starts CS2. Slow ffmpeg settings are fine:
+the clipper waits for the encoder to finish each take.
+
 ## Desktop app
 
 The Windows app (Tauri) wraps the same page in its own window with a tray icon. It ships its own
