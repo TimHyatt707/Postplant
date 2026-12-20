@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,8 +18,72 @@ export const INSTALLED = !!process.env.DEMOCLIP_DATA;
  * data folder when installed, or next to the portable app.
  */
 export const TOOLS = process.env.DEMOCLIP_TOOLS ? path.resolve(process.env.DEMOCLIP_TOOLS) : path.join(ROOT, "tools");
-export const STEAM = "C:/Program Files (x86)/Steam";
-export const CS2_DIR = path.join(STEAM, "steamapps/common/Counter-Strike Global Offensive");
+const DEFAULT_STEAM = "C:/Program Files (x86)/Steam";
+
+function regValue(key: string, name: string): string | null {
+  try {
+    const out = execFileSync("reg", ["query", key, "/v", name], { encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+    return new RegExp(`${name}\\s+REG_\\w+\\s+(.+)`, "i").exec(out)?.[1]?.trim() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The path as Windows spells it (the registry keeps Steam's in lower case). */
+function realCase(p: string): string {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+/** Steam's folder, from the registry (wherever it was installed), else the usual place. */
+function findSteam(): string {
+  for (const [key, name] of [
+    ["HKCU\\Software\\Valve\\Steam", "SteamPath"],
+    ["HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam", "InstallPath"],
+    ["HKLM\\SOFTWARE\\Valve\\Steam", "InstallPath"],
+  ] as const) {
+    const p = regValue(key, name);
+    if (p && fs.existsSync(path.join(p, "steamapps"))) return realCase(p);
+  }
+  return path.resolve(DEFAULT_STEAM);
+}
+
+/** Every Steam library folder, from steamapps/libraryfolders.vdf (Steam's own folder first). */
+export function steamLibraries(steam: string): string[] {
+  const libs = [realCase(steam)];
+  try {
+    const vdf = fs.readFileSync(path.join(steam, "steamapps", "libraryfolders.vdf"), "utf8");
+    for (const m of vdf.matchAll(/"path"\s+"([^"]+)"/g)) {
+      const p = realCase(m[1]!.replace(/\\\\/g, "\\"));
+      if (!libs.some((l) => l.toLowerCase() === p.toLowerCase())) libs.push(p);
+    }
+  } catch {
+    // no library list: only Steam's own folder
+  }
+  return libs;
+}
+
+/** CS2's install folder: the library holding app 730, with the folder name from its manifest. */
+export function findCs2(steam: string): string {
+  for (const lib of steamLibraries(steam)) {
+    const apps = path.join(lib, "steamapps");
+    let dir = "Counter-Strike Global Offensive";
+    try {
+      dir = /"installdir"\s+"([^"]+)"/.exec(fs.readFileSync(path.join(apps, "appmanifest_730.acf"), "utf8"))?.[1] ?? dir;
+    } catch {
+      if (!fs.existsSync(path.join(apps, "common", dir, "game"))) continue;
+    }
+    const p = path.join(apps, "common", dir);
+    if (fs.existsSync(path.join(p, "game"))) return p;
+  }
+  return path.join(steam, "steamapps", "common", "Counter-Strike Global Offensive");
+}
+
+export const STEAM = findSteam();
+export const CS2_DIR = findCs2(STEAM);
 
 export interface IncludeOptions {
   /** Rounds where the player got at least `minMultiKill` kills. */

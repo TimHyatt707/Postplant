@@ -134,7 +134,8 @@ the stitch gap are recorded as separate parts and joined into one clip.
 ## Watch folders
 
 Every few minutes it looks for new `.dem` files in each watched folder and its `replays`
-subfolder, as the viewer does. Without folders it watches CS2's own folder, where demos downloaded
+subfolder, as the viewer does. Without folders it watches CS2's own folder (found through Steam's registry entry and library
+list, in whichever library CS2 is installed), where demos downloaded
 in the game end up.
 
 - Demos already there when watching starts are skipped (use Auto-clip or Highlights… for those).
