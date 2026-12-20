@@ -610,7 +610,7 @@ function renderSettings() {
         "div",
         { class: "section" },
         h("h3", {}, "Clips folder"),
-        h("p", { class: "hint" }, "Where recorded clips go, one subfolder per match. Clips already recorded stay where they are: move their match folders along to keep them in the library."),
+        h("p", { class: "hint" }, "Where recorded clips go. Clips already recorded stay where they are: move them along (with their clips.json) to keep them in the library."),
         h(
           "div",
           { class: "folder" },
@@ -627,6 +627,12 @@ function renderSettings() {
           ),
           draft.record.outDir !== "clips" ? h("button", { onclick: () => set("record.outDir", "clips") }, "Use default") : null,
           h("button", { onclick: () => api("POST", "/api/reveal", {}), disabled: draft.record.outDir !== state.settings.settings.record.outDir, title: "Save first to open a new folder" }, "Open"),
+        ),
+        h(
+          "div",
+          { class: "row" },
+          check("record.subfolderPerMatch", "Subfolder per match"),
+          h("span", { class: "hint" }, draft.record.subfolderPerMatch ? "2026-12-13_0609_…\\R3 player 3k.mp4" : "2026-12-13 0609 Inferno R3 player 3k.mp4"),
         ),
       ),
       h(

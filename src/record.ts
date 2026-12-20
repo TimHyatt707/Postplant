@@ -161,11 +161,24 @@ function stitch(opts: RecordOptions, parts: string[], out: string): void {
   fs.rmSync(list);
 }
 
+/** "2026-12-13 0609": when the match was played, for flat clip names. */
+function matchStamp(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}${p(d.getMinutes())}`;
+}
+
+/** "de_inferno" -> "Inferno". */
+function mapLabel(map: string): string {
+  const m = map.replace(/^[a-z]+_/, "");
+  return m ? m[0]!.toUpperCase() + m.slice(1) : "";
+}
+
 function safeName(s: string): string {
   return s.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/\s+/g, " ").trim().slice(0, 120);
 }
 
-/** One recorded clip, as kept in clips/<demo>/clips.json for the library. */
+/** One recorded clip, as kept in clips.json (in the match subfolder, or in the clips folder itself) for the library. */
 export interface ClipRecord {
   file: string;
   id: string;
@@ -239,8 +252,12 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
   }
 
   const demoBase = path.basename(plan.demo).replace(/\.dem(\.bz2)?$/, "");
-  const outDir = path.join(opts.outDir, demoBase);
-  const rawDir = path.join(outDir, "raw");
+  const perMatch = opts.subfolderPerMatch !== false;
+  const outDir = perMatch ? path.join(opts.outDir, demoBase) : opts.outDir;
+  const rawDir = perMatch ? path.join(outDir, "raw") : path.join(outDir, ".autoclip-raw", demoBase);
+  // Without match folders, names carry the match so clips from different games don't collide.
+  const demoTime = fs.existsSync(plan.demo) ? fs.statSync(plan.demo).mtimeMs : Date.now();
+  const prefix = perMatch ? "" : `${matchStamp(demoTime)} ${mapLabel(plan.map)} `;
   fs.mkdirSync(rawDir, { recursive: true });
   const written: string[] = [];
   // Saved player settings we change while recording, put back at the end.
@@ -306,7 +323,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
         muxTake(opts, take, partFile);
         parts.push(partFile);
       }
-      const out = path.join(outDir, safeName(`${clip.title}.mp4`));
+      const out = path.join(outDir, safeName(`${prefix}${clip.title}.mp4`));
       stitch(opts, parts, out);
       written.push(out);
       // The raw takes and parts are only needed until the clip is joined.
@@ -323,7 +340,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
         linked: clip.linked,
         map: plan.map,
         demo: plan.demo,
-        demoTime: fs.existsSync(plan.demo) ? fs.statSync(plan.demo).mtimeMs : 0,
+        demoTime,
         seconds: clip.parts.reduce((s, p) => s + (p.endTick - p.startTick) / plan.tickRate, 0),
         recordedAt: Date.now(),
       });
@@ -340,6 +357,8 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
     con.close();
     if (tempDemo) fs.rmSync(tempDemo, { force: true });
     if (fs.existsSync(rawDir) && !fs.readdirSync(rawDir).length) fs.rmdirSync(rawDir);
+    const rawRoot = path.join(opts.outDir, ".autoclip-raw");
+    if (!perMatch && fs.existsSync(rawRoot) && !fs.readdirSync(rawRoot).length) fs.rmdirSync(rawRoot);
   }
   return written;
 }

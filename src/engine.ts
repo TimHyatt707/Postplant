@@ -196,6 +196,8 @@ export class Engine extends EventEmitter {
     const out: ClipRecord[] = [];
     const root = this.cfg.record.outDir;
     if (!fs.existsSync(root)) return out;
+    // Clips saved without a match folder are indexed in the clips folder itself.
+    for (const rec of readLibraryIndex(root)) if (fs.existsSync(path.join(root, rec.file))) out.push(rec);
     for (const d of fs.readdirSync(root)) {
       const dir = path.join(root, d);
       for (const rec of readLibraryIndex(dir)) if (fs.existsSync(path.join(dir, rec.file))) out.push({ ...rec, file: path.join(d, rec.file) });

@@ -53,6 +53,8 @@ export interface RecordOptions {
   cs2Exe: string;
   netconPort: number;
   outDir: string;
+  /** true: clips/<match>/R3 player 3k.mp4. false: every clip straight in outDir, named with the match date and map. */
+  subfolderPerMatch: boolean;
   /**
    * "game": record at the player's own in-game resolution and aspect ratio (4:3 stretched, low res...).
    * "fixed": switch CS2 to width x height for the recording (their settings are put back afterwards).
@@ -87,6 +89,7 @@ const DEFAULTS: Config = {
     cs2Exe: "",
     netconPort: 2121,
     outDir: "clips",
+    subfolderPerMatch: true,
     resolution: "game",
     width: 1920,
     height: 1080,
