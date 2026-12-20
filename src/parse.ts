@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { ROOT } from "./config.ts";
+import { DATA } from "./config.ts";
 
 const require = createRequire(import.meta.url);
 const dp = require("@laihoe/demoparser2") as {
@@ -74,7 +74,7 @@ const teamOf = (v: unknown) => (v === "T" ? TEAM_T : v === "CT" ? TEAM_CT : num(
 function cacheFile(demoPath: string): string {
   const st = fs.statSync(demoPath);
   const key = createHash("sha1").update(`${path.basename(demoPath)}|${st.size}|${st.mtimeMs}|${MODEL_VERSION}`).digest("hex").slice(0, 16);
-  return path.join(ROOT, "cache", `${key}.match.json`);
+  return path.join(DATA, "cache", `${key}.match.json`);
 }
 
 export function readMatch(demoPath: string): Match {

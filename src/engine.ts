@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { EventEmitter } from "node:events";
-import { ROOT, loadConfig, type Config } from "./config.ts";
+import { DATA, loadConfig, type Config } from "./config.ts";
 import { buildPlan } from "./plan.ts";
 import { demoMap } from "./parse.ts";
 import { cs2Running, recordPlan, readLibraryIndex, type ClipRecord } from "./record.ts";
@@ -60,7 +60,7 @@ interface Task {
   clipIds: string[] | null;
 }
 
-const STATE_FILE = path.join(ROOT, "watch-state.json");
+const STATE_FILE = path.join(DATA, "watch-state.json");
 const MAX_ATTEMPTS = 3;
 /** A demo changed this recently may still be downloading or copying. */
 const SETTLE_MS = 60_000;
@@ -106,6 +106,7 @@ export class Engine extends EventEmitter {
   }
 
   private saveState(): void {
+    fs.mkdirSync(DATA, { recursive: true });
     fs.writeFileSync(STATE_FILE + ".tmp", JSON.stringify(this.st, null, 2));
     fs.renameSync(STATE_FILE + ".tmp", STATE_FILE);
   }

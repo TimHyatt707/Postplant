@@ -467,7 +467,7 @@ const RES_PRESETS = [
 /** The clips folder as it will be once saved (the default "clips" lives next to the app). */
 function outDirShown(eff) {
   if (draft.record.outDir === state.settings.settings.record.outDir) return eff.outDir;
-  return draft.record.outDir === "clips" ? "clips folder next to the app" : draft.record.outDir;
+  return draft.record.outDir === "clips" ? "the default clips folder" : draft.record.outDir;
 }
 
 function renderSettings() {

@@ -6,7 +6,13 @@ export class NetCon {
   private buf = "";
   private listeners: ((line: string) => void)[] = [];
 
-  constructor(private port: number, private host = "127.0.0.1") {}
+  private port: number;
+  private host: string;
+
+  constructor(port: number, host = "127.0.0.1") {
+    this.port = port;
+    this.host = host;
+  }
 
   /** Connects, retrying until the game opens the port or the timeout runs out. */
   async connect(timeoutMs = 180_000): Promise<void> {

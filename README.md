@@ -31,6 +31,25 @@ Clips focus on the account last logged in to Steam on this PC; set `linkedSteamI
 
 The page only answers this PC (127.0.0.1).
 
+## Desktop app
+
+The Windows app (Tauri) wraps the same page in its own window with a tray icon. It ships its own
+Node, so it runs without Node or pnpm installed. Closing the window keeps it in the tray, watching
+folders; **Quit** in the tray menu stops it.
+
+    cd desktop
+    pnpm install
+    pnpm build
+
+needs Rust and Node 22.18+ (the service runs on Node's type stripping, and `node.exe` is copied
+from the Node doing the build). The installer lands in
+`desktop/src-tauri/target/release/bundle/nsis/`.
+
+The installed app keeps its settings, watch state and parse cache in `%APPDATA%\com.cs2tools.autoclip`
+(the service's log is `service.log` there) and its clips in `Videos\CS2 Autoclip` unless you pick
+another folder. Run from source, all of that stays in the project folder as before. If the clipper
+is already running from source when the app starts, the app shows that one instead of starting its own.
+
 ## Watch folders
 
 Every `watch.pollMinutes` it looks for new `.dem` files in each folder of `watch.folders` and its

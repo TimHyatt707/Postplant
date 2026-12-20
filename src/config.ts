@@ -1,8 +1,17 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+/** Where the app's code and ui/ live. */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+/**
+ * Where settings, watch state and the parse cache go: the project folder when run from source,
+ * the app's data folder (set by the desktop app) when installed.
+ */
+export const DATA = process.env.AUTOCLIP_DATA ? path.resolve(process.env.AUTOCLIP_DATA) : ROOT;
+/** The desktop app sets AUTOCLIP_DATA; it keeps clips in Videos rather than its data folder. */
+export const INSTALLED = !!process.env.AUTOCLIP_DATA;
 export const STEAM = "C:/Program Files (x86)/Steam";
 export const CS2_DIR = path.join(STEAM, "steamapps/common/Counter-Strike Global Offensive");
 
@@ -104,7 +113,12 @@ const DEFAULTS: Config = {
   },
 };
 
-export const CONFIG_FILE = path.join(ROOT, "config.json");
+export const CONFIG_FILE = path.join(DATA, "config.json");
+
+/** Where "clips" (the default clips folder) points. */
+export function defaultClipsDir(): string {
+  return INSTALLED ? path.join(os.homedir(), "Videos", "CS2 Autoclip") : path.join(ROOT, "clips");
+}
 
 /** The settings as written in config.json, with defaults filled in (paths not resolved). */
 export function readSettings(file = CONFIG_FILE): Config {
@@ -119,13 +133,14 @@ export function readSettings(file = CONFIG_FILE): Config {
 }
 
 export function writeSettings(cfg: Config, file = CONFIG_FILE): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file + ".tmp", JSON.stringify(cfg, null, 2) + "\n");
   fs.renameSync(file + ".tmp", file);
 }
 
 export function loadConfig(file = CONFIG_FILE): Config {
   const cfg = readSettings(file);
-  cfg.record.outDir = path.resolve(ROOT, cfg.record.outDir);
+  cfg.record.outDir = cfg.record.outDir === "clips" ? defaultClipsDir() : path.resolve(DATA, cfg.record.outDir);
   if (!cfg.watch.folders.length) cfg.watch.folders = [path.join(CS2_DIR, "game/csgo")];
   if (!cfg.linkedSteamId) cfg.linkedSteamId = steamAccount() ?? "";
   return cfg;

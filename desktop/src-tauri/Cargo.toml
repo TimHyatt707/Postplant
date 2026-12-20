@@ -1,0 +1,19 @@
+[package]
+name = "cs2-autoclip"
+version = "0.1.0"
+description = "CS2 Autoclip: highlight clips from CS2 demos"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

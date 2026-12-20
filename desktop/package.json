@@ -1,0 +1,15 @@
+{
+  "name": "cs2-autoclip-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "prepare-service": "node ../scripts/prepare-service.mjs",
+    "dev": "pnpm prepare-service && tauri dev",
+    "build": "pnpm prepare-service && tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0"
+  }
+}

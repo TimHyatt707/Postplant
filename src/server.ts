@@ -195,6 +195,19 @@ server.on("error", (e: NodeJS.ErrnoException) => {
   throw e;
 });
 
+// Started by the desktop app: stop when the app is gone (closed, crashed or killed).
+const parent = Number(process.env.AUTOCLIP_PARENT_PID ?? 0);
+if (parent) {
+  setInterval(() => {
+    try {
+      process.kill(parent, 0);
+    } catch {
+      console.log("the desktop app is gone; stopping");
+      process.exit(0);
+    }
+  }, 3000).unref();
+}
+
 server.listen(PORT, "127.0.0.1", () => {
   const url = `http://127.0.0.1:${PORT}`;
   engine.log(`cs2-autoclip on ${url}`);

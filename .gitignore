@@ -4,3 +4,7 @@ clips/
 config.json
 *.dem
 watch-state.json
+desktop/node_modules
+desktop/src-tauri/target
+desktop/src-tauri/gen
+desktop/src-tauri/resources/service
