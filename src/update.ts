@@ -1,6 +1,8 @@
-// Updates Postplant itself from its GitHub releases: the installer for the installed app, the zip
-// for the portable one. Downloads are checked against GitHub's SHA-256 like HLAE's. Installing
-// closes the app, so a small hidden PowerShell script finishes the job and starts it again.
+// Updates Postplant itself from its GitHub releases. Both the installed and the portable app take the
+// release's portable zip and swap in its app and service files (the installed app also updates its
+// version in Windows' app list); the installer is only used when a release has no zip. Downloads are
+// checked against GitHub's SHA-256 like HLAE's. Updating closes the app, so a small hidden
+// PowerShell script finishes the job and starts it again.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,27 +21,33 @@ const APP_PID = Number(process.env.DEMOCLIP_PARENT_PID ?? 0);
 
 export const canSelfUpdate = () => APP_KIND !== "source" && !!APP_EXE && fs.existsSync(APP_EXE) && APP_PID > 0;
 
-export async function latestApp(): Promise<Release> {
+/** A Postplant release and which of its downloads to update from. */
+export type AppRelease = Release & { file: "zip" | "setup" };
+
+export async function latestApp(): Promise<AppRelease> {
   const rel = await releaseJson(APP_API);
-  const portable = APP_KIND === "portable";
-  const filename = portable ? "Postplant-Portable.zip" : "Postplant-Setup.exe";
-  return asset(rel, (name) => name === filename, portable ? "portable app" : "installer");
+  const zip = rel.assets.some((a) => a.name === "Postplant-Portable.zip");
+  if (zip || APP_KIND === "portable") return { ...asset(rel, (name) => name === "Postplant-Portable.zip", "portable app"), file: "zip" };
+  return { ...asset(rel, (name) => name === "Postplant-Setup.exe", "installer"), file: "setup" };
 }
 
 const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+/** Where the installer registers Postplant in Windows' app list (per-user install). */
+const UNINSTALL_KEY = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Postplant";
 
 /**
  * Downloads `rel`, then hands over to a hidden script that waits for the service to exit, closes
  * the app, installs and starts the new version. The caller should exit the service right after.
  */
-export async function installApp(rel: Release, progress: (s: string) => void): Promise<void> {
+export async function installApp(rel: AppRelease, progress: (s: string) => void): Promise<void> {
   if (!canSelfUpdate()) throw new Error("This copy runs from source: update it with git pull instead.");
   const work = path.join(DATA, "update");
   fs.rmSync(work, { recursive: true, force: true });
   fs.mkdirSync(work, { recursive: true });
   const exeDir = path.dirname(APP_EXE);
   let finish: string;
-  if (APP_KIND === "portable") {
+  if (rel.file === "zip") {
     const zip = path.join(work, "postplant.zip");
     await download(rel, zip, `Postplant ${rel.version}`, progress);
     progress(`Unpacking Postplant ${rel.version}`);
@@ -48,11 +56,14 @@ export async function installApp(rel: Release, progress: (s: string) => void): P
     const top = fs.readdirSync(out).map((d) => path.join(out, d)).find((d) => fs.existsSync(path.join(d, "service", "node.exe")));
     const exe = top && fs.readdirSync(top).find((f) => /\.exe$/i.test(f));
     if (!top || !exe) throw new Error("the download doesn't look like the portable app; nothing was changed");
-    // The new exe takes the old one's name, so shortcuts keep working. data/ and tools/ aren't in the zip.
+    // The new exe takes the old one's name, so shortcuts keep working. data/ and tools/ aren't in the
+    // zip; the installed app's uninstaller stays, and portable.txt is only for the portable app.
     finish = [
       `Copy-Item -LiteralPath ${q(path.join(top, exe))} -Destination ${q(APP_EXE)} -Force`,
       `robocopy ${q(path.join(top, "service"))} ${q(path.join(exeDir, "service"))} /MIR /R:5 /W:1 /NFL /NDL /NJH /NJS | Out-Null`,
-      `Copy-Item -LiteralPath ${q(path.join(top, "portable.txt"))} -Destination ${q(exeDir)} -Force -ErrorAction SilentlyContinue`,
+      APP_KIND === "portable"
+        ? `Copy-Item -LiteralPath ${q(path.join(top, "portable.txt"))} -Destination ${q(exeDir)} -Force -ErrorAction SilentlyContinue`
+        : `Set-ItemProperty -LiteralPath ${q(UNINSTALL_KEY)} -Name DisplayVersion -Value ${q(rel.version)} -ErrorAction SilentlyContinue`,
       `Start-Process -FilePath ${q(APP_EXE)}`,
       `Remove-Item -LiteralPath ${q(work)} -Recurse -Force -ErrorAction SilentlyContinue`,
     ].join("\n");

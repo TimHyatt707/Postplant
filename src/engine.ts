@@ -9,7 +9,7 @@ import { buildPlan } from "./plan.ts";
 import { demoMap, demoPlayedAt } from "./parse.ts";
 import { cs2Running, recordPlan, readLibraryIndex, type ClipRecord } from "./record.ts";
 import { editedClip, type Clip, type ClipEdit } from "./highlights.ts";
-import { APP_KIND, APP_VERSION, canSelfUpdate, installApp, latestApp } from "./update.ts";
+import { APP_KIND, APP_VERSION, canSelfUpdate, installApp, latestApp, type AppRelease } from "./update.ts";
 import { BOT_DEMOS, botEnabled, fetchNewBotDemos } from "./bot.ts";
 import { adoptCarriedOverJobs } from "./carry-over.ts";
 
@@ -154,7 +154,7 @@ export class Engine extends EventEmitter {
     this.status = { phase: "idle", watching: this.st.watching ?? false, demo: null, clip: null, queue: [], lastCheck: null, error: null, bot: null, hlae: this.localHlae(), app: { version: APP_VERSION, kind: APP_KIND, canInstall: canSelfUpdate(), latest: null, page: null, checkedAt: null, busy: null, error: null } };
   }
 
-  private appRelease: Release | null = null;
+  private appRelease: AppRelease | null = null;
   private nextAppCheck = Date.now() + 15_000;
   private updatingApp = false;
   private loggedApp = "";
