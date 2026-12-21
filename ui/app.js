@@ -35,7 +35,7 @@ const fmtLen = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padSta
 const fmtSize = (b) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`);
 const mapName = (m) => (m || "").replace(/^de_/, "").replace(/^\w/, (c) => c.toUpperCase());
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
-const KIND_LABEL = { multikill: "Multi-kill", clutch: "Clutch", special: "Special", kill: "Kill", lowlight: "Lowlight" };
+const KIND_LABEL = { multikill: "Multi-kill", clutch: "Clutch", special: "Special", kill: "Kill", lowlight: "Lowlight", custom: "Custom" };
 
 function toast(msg) {
   appendLog([`${new Date().toLocaleTimeString()} ${msg}`]);
@@ -95,13 +95,46 @@ function renderStatus() {
   );
 }
 
+function updateApp(e) {
+  if (e?.target) e.target.disabled = true;
+  api("POST", "/api/update/install").catch((err) => {
+    toast(err.message);
+    if (e?.target) e.target.disabled = false;
+  });
+}
+
+/** The newer Democlip release, if one is out and this copy can install it. */
+function appUpdate() {
+  const a = state.status?.app;
+  return a && a.latest && newerVersion(a.latest, a.version) ? a : null;
+}
+
 function renderBanner() {
   const b = document.getElementById("banner");
   const x = state.status?.hlae;
-  if (!x || (x.version && x.ffmpeg && !x.busy)) return b.replaceChildren();
+  const a = state.status?.app;
+  const up = appUpdate();
+  const appBanner =
+    a?.busy || (up && !sessionStorage.getItem(`skip-${up.latest}`))
+      ? h(
+          "div",
+          { class: "banner" },
+          a.busy
+            ? `${a.busy}…`
+            : [
+                `CS2 Democlip ${up.latest} is out (you have ${up.version}). `,
+                up.canInstall ? h("button", { class: "primary", onclick: updateApp }, "Update now") : h("span", { class: "note" }, "Update with git pull. "),
+                h("a", { href: up.page, target: "_blank" }, "What's new"),
+                h("button", { onclick: () => (sessionStorage.setItem(`skip-${up.latest}`, "1"), renderBanner()) }, "Later"),
+                a.error ? h("span", { class: "bad" }, ` ${a.error}`) : null,
+              ],
+        )
+      : null;
+  if (!x || (x.version && x.ffmpeg && !x.busy)) return appBanner ? fill(b, appBanner) : b.replaceChildren();
   const missing = !x.version ? "HLAE" : !x.ffmpeg ? "ffmpeg for HLAE" : null;
   fill(
     b,
+    appBanner,
     h(
       "div",
       { class: "banner" },
@@ -119,6 +152,62 @@ function renderBanner() {
 function ago(t) {
   const m = Math.round((Date.now() - t) / 60_000);
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+}
+
+function appSection() {
+  const a = state.status?.app;
+  if (!a) return null;
+  const up = appUpdate();
+  return h(
+    "div",
+    { class: "section" },
+    h("h3", {}, "App"),
+    h(
+      "div",
+      { class: "row" },
+      h("span", { class: "ok" }, `CS2 Democlip ${a.version}`),
+      h("span", { class: "note" }, a.kind === "portable" ? "portable" : a.kind === "installed" ? "installed" : "running from source"),
+    ),
+    h(
+      "div",
+      { class: "row" },
+      a.busy
+        ? h("span", { class: "note" }, `${a.busy}…`)
+        : [
+            up && a.canInstall ? h("button", { class: "primary", onclick: updateApp }, `Update to ${a.latest}`) : null,
+            h(
+              "button",
+              {
+                onclick: (e) => {
+                  e.target.disabled = true;
+                  api("POST", "/api/update/check").catch((err) => toast(err.message));
+                },
+              },
+              "Check for updates",
+            ),
+            h(
+              "span",
+              { class: "note" },
+              a.latest
+                ? [up ? `${a.latest} is out` : "Up to date", a.checkedAt ? ` (checked ${ago(a.checkedAt)})` : "", " · ", h("a", { href: a.page, target: "_blank" }, "release notes")]
+                : a.checkedAt
+                  ? `checked ${ago(a.checkedAt)}`
+                  : "checks GitHub once a day",
+            ),
+          ],
+    ),
+    up && !a.canInstall ? h("div", { class: "row" }, h("span", { class: "note" }, "This copy runs from source: update it with git pull.")) : null,
+    up && a.canInstall ? h("div", { class: "row" }, h("span", { class: "note" }, "Updating closes Democlip, installs the new version and starts it again. Settings and clips stay.")) : null,
+    a.error ? h("div", { class: "row" }, h("span", { class: "bad" }, a.error)) : null,
+    a.kind !== "source"
+      ? h(
+          "div",
+          { class: "row" },
+          check("closeToTray", "Closing the window keeps Democlip running in the tray"),
+          h("span", { class: "note" }, draft.closeToTray ? "so Watch keeps clipping; quit from the tray icon" : "the close button quits Democlip; Watch stops until you open it again"),
+        )
+      : null,
+  );
 }
 
 function hlaeSection() {
@@ -443,13 +532,268 @@ async function openPicker(file) {
     openModal(h("div", { class: "dialog" }, h("div", { class: "dialog-head" }, h("h3", {}, name), h("button", { onclick: closeModal }, "Close")), h("div", { class: "dialog-body" }, e.message)));
     return;
   }
+  const tr = plan.tickRate || 64;
+  const nameOf = new Map(plan.players.map((p) => [p.steamid, p.name]));
   const linkedIn = plan.players.some((p) => p.steamid === plan.linkedSteamId);
-  let showAll = !linkedIn;
+  const recordedIds = new Set(plan.recordedIds ?? plan.clips.filter((c) => c.recorded).map((c) => c.id));
+  const roundOf = (n) => plan.rounds.find((r) => r.number === n);
+  const zeroOf = (r) => (r.freezeEndTick > 0 ? r.freezeEndTick : r.startTick);
+  const clock = (r, tick) => {
+    const s = Math.round((tick - zeroOf(r)) / tr);
+    return `${s < 0 ? "-" : ""}${fmtLen(Math.abs(s))}`;
+  };
+  const lengthOf = (it) => it.parts.reduce((t, p) => t + (p.endTick - p.startTick) / tr, 0);
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+  // Every clip the dialog knows: the automatic highlights (times can be changed) and ones made on the timeline.
+  const items = new Map();
+  for (const c of plan.clips) items.set(c.id, { ...c, parts: c.parts.map((p) => ({ ...p })), custom: false, edited: false });
   const picked = new Set(plan.clips.filter((c) => c.linked && !c.recorded).map((c) => c.id));
+  let who = linkedIn ? plan.linkedSteamId : "all";
+  let selected = null;
+  let nextCustom = 1;
+  const mine = (it) => who === "all" || it.steamid === who;
+  const firstRound = () => {
+    const it = [...items.values()].find((i) => mine(i) && picked.has(i.id)) ?? [...items.values()].find(mine);
+    if (it) return it.round;
+    const r = plan.rounds.find((x) => x.kills.some((k) => who === "all" || k.attacker === who || k.victim === who));
+    return (r ?? plan.rounds[0])?.number ?? 1;
+  };
+  let focus = firstRound();
+
+  const markEdited = (it) => {
+    if (it.custom) return;
+    const orig = plan.clips.find((c) => c.id === it.id).parts;
+    it.edited = it.parts.length !== orig.length || it.parts.some((p, i) => p.startTick !== orig[i].startTick || p.endTick !== orig[i].endTick);
+  };
+
+  /** A new clip around a kill or death, padded like the automatic ones. */
+  const addAround = (r, steamid, tick, tags) => {
+    const before = Math.round(plan.padBeforeSec * tr);
+    const after = Math.round(plan.padAfterSec * tr);
+    let startTick = clamp(tick - before, r.startTick, r.lastTick - tr);
+    let endTick = clamp(tick + after, startTick + tr, r.lastTick);
+    const id = `custom-${nextCustom++}`;
+    items.set(id, { id, steamid, player: nameOf.get(steamid) ?? "?", linked: steamid === plan.linkedSteamId, round: r.number, kinds: ["custom"], tags, parts: [{ startTick, endTick }], custom: true, edited: true });
+    picked.add(id);
+    selected = id;
+    render();
+  };
+
+  const killText = (r, k) => `${clock(r, k.tick)}  ${k.attacker ? nameOf.get(k.attacker) ?? "?" : "World"} killed ${nameOf.get(k.victim) ?? "?"} (${tagLabel(k.weapon)}${k.headshot ? ", headshot" : ""})`;
+
+  const roundStrip = () =>
+    h(
+      "div",
+      { class: "tl-rounds" },
+      plan.rounds.map((r) => {
+        const kills = who === "all" ? 0 : r.kills.filter((k) => k.attacker === who && k.victim !== who && r.teams[k.victim] !== r.teams[who]).length;
+        const died = who !== "all" && r.kills.some((k) => k.victim === who);
+        const clips = [...items.values()].filter((i) => i.round === r.number && mine(i));
+        const chosen = clips.some((i) => picked.has(i.id));
+        return h(
+          "button",
+          {
+            class: `tl-r ${r.number === focus ? "active" : ""} ${r.winner === 2 ? "w-t" : r.winner === 3 ? "w-ct" : ""} ${chosen ? "chosen" : clips.length ? "has" : ""}`,
+            title: `Round ${r.number}${who !== "all" ? `: ${plural(kills, "kill")}${died ? ", died" : ""}` : ""}${clips.length ? `, ${plural(clips.length, "highlight")}` : ""}`,
+            onclick: () => ((focus = r.number), render()),
+          },
+          h("span", { class: "n" }, r.number),
+          h("span", { class: "pips" }, Array.from({ length: Math.min(kills, 5) }, () => h("i", { class: "k" })), died ? h("i", { class: "d" }) : null),
+        );
+      }),
+    );
+
+  /** Where a round's timeline starts: a few seconds of freeze time, not all of it. */
+  const viewStart = (r) => Math.max(r.startTick, Math.min(r.freezeEndTick > 0 ? r.freezeEndTick : r.startTick, ...[...items.values()].filter((i) => i.round === r.number && mine(i)).map((i) => i.parts[0].startTick)) - 5 * tr);
+
+  const roundView = (r) => {
+    const lo = viewStart(r);
+    const hi = r.lastTick;
+    const span = Math.max(1, hi - lo);
+    const pct = (t) => `${((t - lo) / span) * 100}%`;
+    const width = (a, b) => `${((b - a) / span) * 100}%`;
+    const marks = h("div", { class: "tl-track marks" });
+    const clipTrack = h("div", { class: "tl-track clips" });
+
+    if (r.freezeEndTick > lo) marks.append(h("div", { class: "tl-freeze", style: `left:0;width:${width(lo, r.freezeEndTick)}`, title: "Freeze time" }));
+    if (r.endTick > 0 && r.endTick < hi) marks.append(h("div", { class: "tl-end", style: `left:${pct(r.endTick)}`, title: `Round over at ${clock(r, r.endTick)}` }));
+    for (const k of r.kills) {
+      let cls = "other";
+      if (who === "all") cls = r.teams[k.attacker] === 2 ? "t" : "ct";
+      else if (k.victim === who) cls = "death";
+      else if (k.attacker === who) cls = r.teams[k.victim] === r.teams[who] ? "tk" : "kill";
+      // Clicking makes a clip seen by the chosen player; with all players, by the killer (or the victim of a fall).
+      const follow = who !== "all" ? who : k.attacker && nameOf.has(k.attacker) ? k.attacker : k.victim;
+      const tags = cls === "death" ? ["death", k.weapon] : follow === k.attacker ? ["kill", k.weapon, ...(k.headshot ? ["hs"] : [])] : [k.weapon];
+      marks.append(
+        h("button", {
+          class: `tl-mark ${cls}`,
+          style: `left:${pct(k.tick)}`,
+          title: `${killText(r, k)}\nClick to clip it${who === "all" ? ` from ${nameOf.get(follow) ?? "?"}'s view` : ""}`,
+          onclick: () => addAround(r, follow, k.tick, tags.filter(Boolean)),
+        }),
+      );
+    }
+
+    // Clips in lanes so overlapping ones don't cover each other.
+    const here = [...items.values()].filter((i) => i.round === r.number && mine(i)).sort((a, b) => a.parts[0].startTick - b.parts[0].startTick);
+    const laneEnds = [];
+    for (const it of here) {
+      const start = it.parts[0].startTick;
+      const end = it.parts.at(-1).endTick;
+      let lane = laneEnds.findIndex((e) => e <= start);
+      if (lane < 0) lane = laneEnds.push(0) - 1;
+      laneEnds[lane] = end;
+      it.parts.forEach((p, pi) => {
+        const box = h(
+          "div",
+          {
+            class: `tl-clip ${picked.has(it.id) ? "picked" : ""} ${selected === it.id ? "sel" : ""} ${it.custom ? "custom" : ""}`,
+            style: `left:${pct(p.startTick)};width:${width(p.startTick, p.endTick)};top:${lane * 26 + 3}px`,
+            title: `${it.player}: ${it.title ?? it.tags.join(", ")}\n${clock(r, p.startTick)} – ${clock(r, p.endTick)}\nDrag to move, drag the edges to trim`,
+          },
+          h("span", { class: "hd l" }),
+          h("span", { class: "lbl" }, it.custom ? "Custom" : KIND_LABEL[it.kinds[0]] ?? ""),
+          h("span", { class: "hd r" }),
+        );
+        box.addEventListener("pointerdown", (ev) => {
+          ev.preventDefault();
+          const edge = ev.target.classList.contains("l") ? "l" : ev.target.classList.contains("r") ? "r" : "m";
+          const rect = clipTrack.getBoundingClientRect();
+          const x0 = ev.clientX;
+          const s0 = p.startTick;
+          const e0 = p.endTick;
+          const before = pi > 0 ? it.parts[pi - 1].endTick : lo;
+          const after = pi < it.parts.length - 1 ? it.parts[pi + 1].startTick : r.lastTick;
+          let moved = false;
+          box.setPointerCapture(ev.pointerId);
+          const move = (e) => {
+            if (!moved && Math.abs(e.clientX - x0) < 3) return;
+            moved = true;
+            const d = Math.round(((e.clientX - x0) / rect.width) * span);
+            if (edge === "l") p.startTick = clamp(s0 + d, before, e0 - tr);
+            else if (edge === "r") p.endTick = clamp(e0 + d, s0 + tr, after);
+            else {
+              const shift = clamp(d, before - s0, after - e0);
+              p.startTick = s0 + shift;
+              p.endTick = e0 + shift;
+            }
+            box.style.left = pct(p.startTick);
+            box.style.width = width(p.startTick, p.endTick);
+          };
+          const up = () => {
+            box.removeEventListener("pointermove", move);
+            box.removeEventListener("pointerup", up);
+            box.removeEventListener("pointercancel", up);
+            markEdited(it);
+            if (moved) picked.add(it.id);
+            selected = it.id;
+            render();
+          };
+          box.addEventListener("pointermove", move);
+          box.addEventListener("pointerup", up);
+          box.addEventListener("pointercancel", up);
+        });
+        clipTrack.append(box);
+      });
+    }
+    clipTrack.style.height = `${Math.max(1, laneEnds.length) * 26 + 6}px`;
+
+    const axis = h("div", { class: "tl-axis" });
+    const zero = zeroOf(r);
+    for (let t = zero; t <= hi; t += 10 * tr) axis.append(h("span", { style: `left:${pct(t)}` }, clock(r, t)));
+
+    return h(
+      "div",
+      { class: "tl-round" },
+      h(
+        "div",
+        { class: "tl-head" },
+        h("strong", {}, `Round ${r.number}`),
+        h("span", { class: `win ${r.winner === 2 ? "t" : r.winner === 3 ? "ct" : ""}` }, r.winner === 2 ? "T win" : r.winner === 3 ? "CT win" : ""),
+        h("div", { class: "grow" }),
+        h(
+          "span",
+          { class: "legend" },
+          who === "all"
+            ? [h("i", { class: "tl-dot t" }), "T kill ", h("i", { class: "tl-dot ct" }), "CT kill"]
+            : [h("i", { class: "tl-dot kill" }), "kill ", h("i", { class: "tl-dot death" }), "death ", h("i", { class: "tl-dot other" }), "other kills"],
+          " · click one to clip it",
+        ),
+        h("button", { disabled: r.number <= plan.rounds[0].number, onclick: () => ((focus = r.number - 1), render()) }, "‹"),
+        h("button", { disabled: r.number >= plan.rounds.at(-1).number, onclick: () => ((focus = r.number + 1), render()) }, "›"),
+      ),
+      marks,
+      clipTrack,
+      axis,
+    );
+  };
+
+  const editor = () => {
+    const it = selected && items.get(selected);
+    if (!it || it.round !== focus) return null;
+    const r = roundOf(it.round);
+    const zero = zeroOf(r);
+    const secInput = (p, pi, key) =>
+      h("input", {
+        type: "number",
+        step: 0.5,
+        value: ((p[key] - zero) / tr).toFixed(1),
+        onchange: (e) => {
+          const t = Math.round(zero + Number(e.target.value) * tr);
+          if (!Number.isFinite(t)) return render();
+          const before = pi > 0 ? it.parts[pi - 1].endTick : r.startTick;
+          const after = pi < it.parts.length - 1 ? it.parts[pi + 1].startTick : r.lastTick;
+          if (key === "startTick") p.startTick = clamp(t, before, p.endTick - tr);
+          else p.endTick = clamp(t, p.startTick + tr, after);
+          markEdited(it);
+          picked.add(it.id);
+          render();
+        },
+      });
+    return h(
+      "div",
+      { class: "tl-edit" },
+      h("strong", {}, it.player, " "),
+      kindChips(it.kinds, it.tags),
+      it.parts.map((p, pi) => h("span", { class: "part" }, it.parts.length > 1 ? `Part ${pi + 1}` : "From", secInput(p, pi, "startTick"), "to", secInput(p, pi, "endTick"), "s")),
+      h("span", { class: "meta" }, fmtLen(lengthOf(it))),
+      h("div", { class: "grow" }),
+      !it.custom && it.edited
+        ? h(
+            "button",
+            {
+              onclick: () => {
+                it.parts = plan.clips.find((c) => c.id === it.id).parts.map((p) => ({ ...p }));
+                it.edited = false;
+                render();
+              },
+            },
+            "Reset times",
+          )
+        : null,
+      it.custom ? h("button", { class: "danger", onclick: () => (items.delete(it.id), picked.delete(it.id), (selected = null), render()) }, "Remove") : null,
+    );
+  };
+
+  const playerSelect = () =>
+    h(
+      "select",
+      { onchange: (e) => ((who = e.target.value), (selected = null), (focus = firstRound()), render()) },
+      [
+        ...plan.players.filter((p) => p.steamid === plan.linkedSteamId).map((p) => [p.steamid, `${p.name} (you)`]),
+        ...plan.players.filter((p) => p.steamid !== plan.linkedSteamId).sort((a, b) => a.name.localeCompare(b.name)).map((p) => [p.steamid, p.name]),
+        ["all", "All players"],
+      ].map(([v, label]) => h("option", { value: v, selected: v === who }, label)),
+    );
 
   const render = () => {
-    const list = plan.clips.filter((c) => showAll || c.linked).sort((a, b) => Number(b.linked) - Number(a.linked) || a.round - b.round);
-    const secs = plan.clips.filter((c) => picked.has(c.id)).reduce((s, c) => s + c.parts.reduce((t, p) => t + (p.endTick - p.startTick) / 64, 0), 0);
+    const list = [...items.values()].filter(mine).sort((a, b) => a.round - b.round || a.parts[0].startTick - b.parts[0].startTick);
+    const chosen = [...items.values()].filter((i) => picked.has(i.id));
+    const secs = chosen.reduce((s, i) => s + lengthOf(i), 0);
+    const r = roundOf(focus) ?? plan.rounds[0];
+    const scroll = modal.querySelector(".dialog-body")?.scrollTop ?? 0;
     openModal(
       h(
         "div",
@@ -461,29 +805,38 @@ async function openPicker(file) {
           h(
             "div",
             { class: "toolbar" },
-            h("label", { class: "check" }, h("input", { type: "checkbox", checked: showAll, onchange: (e) => ((showAll = e.target.checked), render()) }), "Show every player's highlights"),
+            h("label", { class: "check" }, "Player ", playerSelect()),
             h("div", { class: "grow" }),
-            h("button", { onclick: () => (list.forEach((c) => !c.recorded && picked.add(c.id)), render()) }, "Select all"),
-            h("button", { onclick: () => (picked.clear(), render()) }, "Select none"),
+            h("button", { onclick: () => (list.forEach((c) => !recordedIds.has(c.id) && picked.add(c.id)), render()) }, "Select all"),
+            h("button", { onclick: () => (list.forEach((c) => picked.delete(c.id)), render()) }, "Select none"),
           ),
-          !linkedIn ? h("p", { class: "sub" }, "Your account isn't in this match, so every player's highlights are shown.") : null,
+          !linkedIn ? h("p", { class: "sub" }, "Your account isn't in this match, so every player is shown.") : null,
+          plan.rounds.length ? [roundStrip(), roundView(r), editor()] : null,
           list.length
             ? h(
                 "div",
                 { class: "pick-list" },
                 list.map((c) =>
                   h(
-                    "label",
-                    { class: `pick ${c.recorded ? "done" : ""}` },
+                    "div",
+                    {
+                      class: `pick ${recordedIds.has(c.id) ? "done" : ""} ${selected === c.id ? "sel" : ""}`,
+                      onclick: (e) => {
+                        if (e.target.tagName === "INPUT") return;
+                        focus = c.round;
+                        selected = c.id;
+                        render();
+                      },
+                    },
                     h("input", { type: "checkbox", checked: picked.has(c.id), onchange: (e) => (e.target.checked ? picked.add(c.id) : picked.delete(c.id), render()) }),
                     h("span", { class: "meta" }, `Round ${c.round}`),
                     h("div", {}, h("div", { class: "who" }, c.player, c.linked ? " (you)" : ""), kindChips(c.kinds, c.tags)),
-                    h("span", { class: "meta" }, c.recorded ? "recorded" : c.parts.length > 1 ? `${c.parts.length} parts` : ""),
-                    h("span", { class: "meta" }, fmtLen(c.parts.reduce((t, p) => t + (p.endTick - p.startTick) / 64, 0))),
+                    h("span", { class: "meta" }, recordedIds.has(c.id) ? "recorded" : c.edited && !c.custom ? "new times" : c.parts.length > 1 ? `${c.parts.length} parts` : ""),
+                    h("span", { class: "meta" }, fmtLen(lengthOf(c))),
                   ),
                 ),
               )
-            : h("div", { class: "empty" }, h("p", {}, "No highlights with the current settings."), h("p", {}, "Try turning on every kill or lowlights in Settings.")),
+            : h("div", { class: "empty" }, h("p", {}, "No highlights for this player with the current settings."), h("p", {}, "Click a kill or death on the timeline to clip it.")),
         ),
         h(
           "div",
@@ -494,10 +847,22 @@ async function openPicker(file) {
             {
               class: "primary",
               disabled: !picked.size,
-              onclick: async () => {
-                await api("POST", "/api/record", { file, clipIds: [...picked] });
-                closeModal();
-                await loadDemos();
+              onclick: async (e) => {
+                const clipIds = chosen.filter((i) => !i.custom && !i.edited).map((i) => i.id);
+                const edits = chosen
+                  .filter((i) => i.custom || i.edited)
+                  .map((i) => ({ base: i.custom ? undefined : i.id, steamid: i.steamid, round: i.round, parts: i.parts, tags: i.custom ? i.tags : undefined }));
+                e.target.disabled = true;
+                try {
+                  await api("POST", "/api/record", { file, clipIds, edits });
+                  closeModal();
+                  await loadDemos();
+                } catch (err) {
+                  e.target.disabled = false;
+                  toast(`Couldn't queue the clips: ${err.message}`);
+                  const note = e.target.closest(".dialog-foot")?.querySelector(".grow");
+                  if (note) (note.textContent = err.message), note.classList.add("bad");
+                }
               },
             },
             "Record selected",
@@ -505,6 +870,8 @@ async function openPicker(file) {
         ),
       ),
     );
+    const body = modal.querySelector(".dialog-body");
+    if (body) body.scrollTop = scroll;
   };
   render();
 }
@@ -987,6 +1354,7 @@ function renderSettings() {
 
       ),
       hudSection(),
+      appSection(),
       hlaeSection(),
       advancedSection(),
       h(

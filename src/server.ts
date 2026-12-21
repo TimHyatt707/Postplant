@@ -5,6 +5,7 @@ import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { ROOT, readSettings, resolveHlaeDir, writeSettings, type Config } from "./config.ts";
 import { Engine } from "./engine.ts";
+import type { ClipEdit } from "./highlights.ts";
 import { botStatus } from "./bot.ts";
 import { ENCODER_LABELS, customArgsProblem, estimateSize, workingEncoders } from "./encode.ts";
 import { encodeInfo, ffmpegPath } from "./record.ts";
@@ -207,6 +208,15 @@ const server = http.createServer(async (req, res) => {
         .map((c) => ({ enc: c.enc!, bytes: c.bytes!, seconds: c.seconds }));
       return send(res, 200, { ...estimateSize(now, past), width: now.width, height: now.height });
     }
+    if (route === "POST /api/update/check") return send(res, 200, await engine.checkApp());
+    if (route === "POST /api/update/install") {
+      try {
+        await engine.updateApp();
+      } catch (e) {
+        return send(res, 400, { error: (e as Error).message });
+      }
+      return send(res, 200, { ok: true });
+    }
     if (route === "POST /api/hlae/check") return send(res, 200, await engine.checkHlae());
     if (route === "POST /api/hlae/install") {
       engine.askHlae();
@@ -224,9 +234,16 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, engine.planDemo(file));
     }
     if (route === "POST /api/record") {
-      const { file, clipIds } = await body<{ file: string; clipIds: string[] | null }>(req);
+      const { file, clipIds, edits } = await body<{ file: string; clipIds: string[] | null; edits?: ClipEdit[] }>(req);
       if (!/\.dem$/i.test(file) || !fs.existsSync(file)) return send(res, 400, { error: "Demo not found." });
-      engine.enqueue(path.resolve(file), clipIds);
+      if (clipIds != null && (!Array.isArray(clipIds) || clipIds.some((id) => typeof id !== "string"))) return send(res, 400, { error: "Bad clip list." });
+      if (edits != null && !Array.isArray(edits)) return send(res, 400, { error: "Bad clip edits." });
+      try {
+        engine.checkEdits(path.resolve(file), edits ?? []);
+      } catch (e) {
+        return send(res, 400, { error: (e as Error).message });
+      }
+      engine.enqueue(path.resolve(file), clipIds, edits ?? []);
       return send(res, 200, { ok: true });
     }
     if (route === "POST /api/watch") {

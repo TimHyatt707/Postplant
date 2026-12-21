@@ -1,6 +1,6 @@
 // CS2 Democlip desktop app: runs the clipper's local service (bundled Node + src/) and shows its
-// page in a window. Closing the window keeps it in the tray so folder watching carries on; Quit in
-// the tray menu stops the service.
+// page in a window. Closing the window keeps it in the tray so folder watching carries on (or quits,
+// with "closeToTray": false in the settings); Quit in the tray menu stops the service.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs::File;
@@ -40,10 +40,15 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing hides to the tray: the clipper keeps watching folders and recording.
+            // Closing hides to the tray, so the clipper keeps watching folders and recording,
+            // unless the settings say the close button quits.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                if close_to_tray(window.app_handle()) {
+                    let _ = window.hide();
+                } else {
+                    window.app_handle().exit(0);
+                }
             }
         })
         .build(tauri::generate_context!())
@@ -77,6 +82,14 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
     Ok(())
+}
+
+/// The "closeToTray" setting from the service's config.json (true when it's missing or unreadable).
+fn close_to_tray(app: &AppHandle) -> bool {
+    let Ok((data, _)) = folders(app) else { return true };
+    let Ok(text) = std::fs::read_to_string(data.join("config.json")) else { return true };
+    let flat: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    !flat.contains("\"closeToTray\":false")
 }
 
 fn show(app: &AppHandle) {
@@ -136,6 +149,9 @@ fn spawn_service(app: &AppHandle) -> Result<(), String> {
         .env("DEMOCLIP_DATA", &data)
         .env("DEMOCLIP_TOOLS", &tools)
         .env("DEMOCLIP_PARENT_PID", std::process::id().to_string())
+        // For the updater: which download replaces this copy, and the exe to start again.
+        .env("DEMOCLIP_APP_KIND", if portable_dir().is_some() { "portable" } else { "installed" })
+        .env("DEMOCLIP_APP_EXE", std::env::current_exe().map(plain).unwrap_or_default())
         .env_remove("DEMOCLIP_PORT")
         .stdin(Stdio::null())
         .stdout(log)

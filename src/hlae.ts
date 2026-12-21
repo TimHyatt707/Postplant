@@ -50,13 +50,13 @@ export function newer(a: string, b: string): boolean {
   return false;
 }
 
-async function releaseJson(api: string): Promise<{ tag_name: string; html_url: string; assets: { name: string; browser_download_url: string; size: number; digest?: string }[] }> {
+export async function releaseJson(api: string): Promise<{ tag_name: string; html_url: string; assets: { name: string; browser_download_url: string; size: number; digest?: string }[] }> {
   const res = await fetch(api, { headers: HEADERS, signal: AbortSignal.timeout(20_000) });
   if (!res.ok) throw new Error(`GitHub answered ${res.status}${res.status === 403 ? " (too many checks; try again in an hour)" : ""}`);
   return (await res.json()) as never;
 }
 
-function asset(rel: Awaited<ReturnType<typeof releaseJson>>, test: (name: string) => boolean, what: string): Release {
+export function asset(rel: Awaited<ReturnType<typeof releaseJson>>, test: (name: string) => boolean, what: string): Release {
   const a = rel.assets.filter((x) => test(x.name)).sort((x, y) => y.name.localeCompare(x.name, undefined, { numeric: true }))[0];
   if (!a) throw new Error(`no ${what} download in the latest release`);
   const sha256 = a.digest?.startsWith("sha256:") ? a.digest.slice(7) : "";
@@ -75,7 +75,7 @@ async function latestFfmpeg(): Promise<Release> {
 
 type Progress = (text: string) => void;
 
-async function download(rel: Release, file: string, what: string, progress: Progress): Promise<void> {
+export async function download(rel: Release, file: string, what: string, progress: Progress): Promise<void> {
   const res = await fetch(rel.url, { headers: { "user-agent": HEADERS["user-agent"] }, signal: AbortSignal.timeout(30 * 60_000) });
   if (!res.ok || !res.body) throw new Error(`downloading ${what} failed (${res.status})`);
   const hash = crypto.createHash("sha256");
@@ -96,7 +96,7 @@ async function download(rel: Release, file: string, what: string, progress: Prog
 }
 
 /** Windows' own tar (not Git's, which can't read zips) unpacks zips; `only` limits it to matching entries. */
-function unzip(zip: string, to: string, only?: string): Promise<void> {
+export function unzip(zip: string, to: string, only?: string): Promise<void> {
   fs.mkdirSync(to, { recursive: true });
   const tar = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
   return new Promise((resolve, reject) =>

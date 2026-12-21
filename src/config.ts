@@ -105,6 +105,8 @@ export interface Config {
   linkedSteamId: string;
   /** Also clip other players' highlights (each tagged with whose they are). */
   clipOthers: boolean;
+  /** Desktop app: the window's close button hides it to the tray (true) or quits Democlip (false). Read by the app itself. */
+  closeToTray: boolean;
   include: IncludeOptions;
   padBeforeSec: number;
   padAfterSec: number;
@@ -204,6 +206,7 @@ export interface HudOptions {
 const DEFAULTS: Config = {
   linkedSteamId: "",
   clipOthers: false,
+  closeToTray: true,
   include: {
     multiKills: true,
     minMultiKill: 3,
@@ -259,7 +262,7 @@ const DEFAULTS: Config = {
     enabled: false,
     url: "",
     token: "",
-    deleteDemos: true,
+    deleteDemos: false,
   },
 };
 

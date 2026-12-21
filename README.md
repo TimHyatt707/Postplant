@@ -24,8 +24,11 @@ The page only answers this PC. Closing the browser tab doesn't stop it; close it
 
 - **Clips**: everything recorded, by match and player; filter by kind or to your own clips, show
   a clip in its folder or delete it.
-- **Demos**: the demos in your folders with map and status. **Highlights…** lists every highlight
-  in a demo to pick and record; **Auto-clip** records the best ones as the watcher would.
+- **Demos**: the demos in your folders with map and status. **Highlights…** opens a demo's
+  highlights for one player (you first; pick anyone else or **All players**) with a timeline:
+  rounds along the top, and the chosen round with every kill and death on it. Click a kill or
+  death to clip it, drag a clip to move it or its edges to trim it (or type the times), then
+  **Record selected**. **Auto-clip** records the best ones as the watcher would.
   **Open another demo…** works for a demo anywhere.
 - **Settings**: highlights, recording, what shows on screen, clips folder, match bot.
 - **Watch** (top right): clip new demos as they show up. **Stop** ends the run after the current
@@ -53,7 +56,8 @@ Each release has two downloads:
 Both need WebView2, which Windows 10 and 11 already have. The app is a
 [Tauri 2](https://v2.tauri.app) shell around the same page and ships its own Node, so nothing else
 needs installing besides CS2. Closing the window keeps it in the tray, watching; **Quit** in the
-tray menu stops it.
+tray menu stops it. To make the close button quit instead, untick **Settings → App → Closing the
+window keeps Democlip running in the tray**.
 
 Build it yourself (needs Rust, the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 and Node 22.18+; `node.exe` is copied from the Node doing the build):
@@ -70,6 +74,12 @@ The installed app keeps its settings, watch state and parse cache in
 `Videos\CS2 Democlip` unless you pick another folder. Run from source, all of that stays in the
 project folder. If the clipper is already running from source, the app shows that one instead of
 starting its own. Settings from CS2 Autoclip (this app's name before 0.5.0) are carried over.
+
+**Updates**: the app checks GitHub for a new release once a day and shows a banner when one is
+out; **Update now** (or **Settings → App**) downloads it, checks its SHA-256, closes Democlip,
+installs it and starts it again. The installed app runs the new installer quietly; the portable
+one replaces its exe and `service` folder and keeps `data` and `tools`. Run from source, update
+with `git pull`.
 
 ## HLAE
 
@@ -95,7 +105,8 @@ The CS2 2D Replay Viewer's match bot downloads every new Premier and competitive
 server) with its `BOT_TOKEN`, and **Test** it. While Watch is on, matches the bot downloads after
 Watch was turned on are fetched into `bot-demos` next to the settings and clipped like any other
 demo. Older matches: **Fetch** (newest 5, 10, 25 or all) downloads them into the same folder,
-where they show up under **Demos** to clip by hand. Fetched demos are deleted once clipped unless you untick that; the bot keeps its own copy.
+where they show up under **Demos** to clip by hand. Fetched demos stay there; tick **Delete fetched
+demos once they're clipped** to save space (the bot keeps its own copy).
 
 The viewer's built-in bot already saves to `Documents\CS2 Match Demos`, so watching that folder
 works too, without a token.
@@ -158,6 +169,7 @@ in the game end up.
 | `src/record.ts` | Starts or reuses CS2 through HLAE, plays the demo over the remote console, records each part and joins them with ffmpeg. |
 | `src/encode.ts` | ffmpeg options for each codec and encoder, and which encoders work on this PC. |
 | `src/hlae.ts` | Installs and updates HLAE and ffmpeg from their GitHub releases, checking each download's SHA-256. |
+| `src/update.ts` | Updates Democlip itself from its GitHub releases (installer or portable zip). |
 | `src/netcon.ts`, `src/console.ts` | CS2's remote console (`-netconport`). |
 | `src/engine.ts` | The watcher and job queue: folders, watch state, clip library. |
 | `src/bot.ts` | Fetching demos from the match bot. |

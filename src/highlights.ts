@@ -2,7 +2,7 @@
 import type { Config } from "./config.ts";
 import type { Match, Round } from "./parse.ts";
 
-export type HighlightKind = "multikill" | "clutch" | "special" | "kill" | "lowlight";
+export type HighlightKind = "multikill" | "clutch" | "special" | "kill" | "lowlight" | "custom";
 
 export interface ClipPart {
   startTick: number;
@@ -192,4 +192,60 @@ export function findClips(match: Match, cfg: Config): Clip[] {
     }
   }
   return clips;
+}
+
+/** A clip set by hand on the timeline: a highlight with its times changed, or a new one around any kill or death. */
+export interface ClipEdit {
+  /** The highlight it was made from, if any. */
+  base?: string;
+  steamid: string;
+  round: number;
+  parts: ClipPart[];
+  /** Short tags for the title of a new clip ("kill", "death", the weapon). */
+  tags?: string[];
+}
+
+const MAX_EDIT_SECONDS = 180;
+const MAX_EDIT_PARTS = 8;
+
+const clock = (ticks: number, tickRate: number) => {
+  const s = Math.max(0, Math.round(ticks / tickRate));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+/** Checks an edit against the match and turns it into a clip; throws a readable error when it doesn't fit. */
+export function editedClip(match: Match, cfg: Config, e: ClipEdit, base?: Clip): Clip {
+  const r = match.rounds.find((x) => x.number === e.round);
+  if (!r) throw new Error(`Round ${e.round} isn't in this demo.`);
+  const pl = match.players.find((p) => p.steamid === e.steamid);
+  if (!pl) throw new Error("That player isn't in this demo.");
+  if (!Array.isArray(e.parts) || !e.parts.length || e.parts.length > MAX_EDIT_PARTS) throw new Error(`A clip needs 1 to ${MAX_EDIT_PARTS} parts.`);
+  const parts = e.parts.map((p) => ({ startTick: Math.round(Number(p.startTick)), endTick: Math.round(Number(p.endTick)) })).sort((a, b) => a.startTick - b.startTick);
+  let total = 0;
+  for (const [i, p] of parts.entries()) {
+    if (!Number.isFinite(p.startTick) || !Number.isFinite(p.endTick)) throw new Error("A clip time isn't a number.");
+    if (p.startTick < r.startTick || p.endTick > r.lastTick) throw new Error(`Round ${r.number}: a part goes outside the round.`);
+    if (p.endTick - p.startTick < match.tickRate) throw new Error(`Round ${r.number}: each part must be at least a second long.`);
+    if (i && p.startTick < parts[i - 1]!.endTick) throw new Error(`Round ${r.number}: parts overlap.`);
+    total += (p.endTick - p.startTick) / match.tickRate;
+  }
+  if (total > MAX_EDIT_SECONDS) throw new Error(`A clip can be at most ${MAX_EDIT_SECONDS / 60} minutes long.`);
+  const zero = r.freezeEndTick > 0 ? r.freezeEndTick : r.startTick;
+  const span = `${clock(parts[0]!.startTick - zero, match.tickRate)}–${clock(parts.at(-1)!.endTick - zero, match.tickRate)}`;
+  const tags = base ? base.tags : (e.tags ?? []).map(String).filter((t) => /^[\w .+-]{1,24}$/.test(t)).slice(0, 4);
+  return {
+    id: `${base?.id ?? `r${r.number}-${pl.steamid}-custom`}-t${parts[0]!.startTick}-${parts.at(-1)!.endTick}`,
+    steamid: pl.steamid,
+    player: pl.name,
+    spec: (r.slots[pl.steamid] ?? -1) + 1,
+    linked: pl.steamid === cfg.linkedSteamId,
+    round: r.number,
+    kinds: base ? base.kinds : ["custom"],
+    tags,
+    // The times keep a trimmed clip from replacing the automatic one of the same name.
+    title: base ? `${base.title} (${span})` : `R${r.number} ${pl.name} ${tags.length ? tags.join(", ") + " " : ""}(${span})`,
+    score: base?.score ?? 0,
+    parts,
+    keyTicks: base?.keyTicks ?? [],
+  };
 }

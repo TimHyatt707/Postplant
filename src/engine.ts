@@ -8,7 +8,8 @@ import { hasFfmpeg, installFfmpeg, installHlae, installedVersion, latestHlae, ne
 import { buildPlan } from "./plan.ts";
 import { demoMap, demoPlayedAt } from "./parse.ts";
 import { cs2Running, recordPlan, readLibraryIndex, type ClipRecord } from "./record.ts";
-import type { Clip } from "./highlights.ts";
+import { editedClip, type Clip, type ClipEdit } from "./highlights.ts";
+import { APP_KIND, APP_VERSION, canSelfUpdate, installApp, latestApp } from "./update.ts";
 import { BOT_DEMOS, botEnabled, fetchNewBotDemos } from "./bot.ts";
 
 
@@ -64,6 +65,19 @@ export interface Status {
   /** The match bot link: null when it's off. */
   bot: { ok: boolean; error: string | null; at: number } | null;
   hlae: HlaeStatus;
+  app: AppStatus;
+}
+
+export interface AppStatus {
+  version: string;
+  kind: "installed" | "portable" | "source";
+  /** One click can install the update (not from source). */
+  canInstall: boolean;
+  latest: string | null;
+  page: string | null;
+  checkedAt: number | null;
+  busy: string | null;
+  error: string | null;
 }
 
 export interface DemoInfo {
@@ -83,8 +97,23 @@ interface Task {
   demo: string;
   /** Clip ids to record; null = the automatic pick (watcher). */
   clipIds: string[] | null;
+  /** Clips set by hand on the timeline. */
+  edits?: ClipEdit[];
 }
 
+/** A round as the timeline draws it. */
+export interface TimelineRound {
+  number: number;
+  startTick: number;
+  freezeEndTick: number;
+  endTick: number;
+  lastTick: number;
+  winner: number;
+  teams: Record<string, number>;
+  kills: { tick: number; attacker: string | null; victim: string; weapon: string; headshot: boolean }[];
+}
+
+const plural = (n: number, one: string) => `${n} ${n === 1 ? one : one + "s"}`;
 const STATE_FILE = path.join(DATA, "watch-state.json");
 const MAX_ATTEMPTS = 3;
 /** A demo changed this recently may still be downloading or copying. */
@@ -119,7 +148,55 @@ export class Engine extends EventEmitter {
     super();
     this.cfg = loadConfig();
     this.st = this.loadState();
-    this.status = { phase: "idle", watching: this.st.watching ?? false, demo: null, clip: null, queue: [], lastCheck: null, error: null, bot: null, hlae: this.localHlae() };
+    this.status = { phase: "idle", watching: this.st.watching ?? false, demo: null, clip: null, queue: [], lastCheck: null, error: null, bot: null, hlae: this.localHlae(), app: { version: APP_VERSION, kind: APP_KIND, canInstall: canSelfUpdate(), latest: null, page: null, checkedAt: null, busy: null, error: null } };
+  }
+
+  private appRelease: Release | null = null;
+  private nextAppCheck = Date.now() + 15_000;
+  private updatingApp = false;
+  private loggedApp = "";
+
+  private setApp(patch: Partial<AppStatus>): void {
+    this.setStatus({ app: { ...this.status.app, ...patch } });
+  }
+
+  /** Looks for a new Democlip release (once a day, or from the page). */
+  async checkApp(): Promise<AppStatus> {
+    try {
+      this.appRelease = await latestApp();
+      this.setApp({ latest: this.appRelease.version, page: this.appRelease.page, checkedAt: Date.now(), error: null });
+      if (newer(this.appRelease.version, APP_VERSION) && this.loggedApp !== this.appRelease.version && (this.loggedApp = this.appRelease.version)) this.log(`Democlip ${this.appRelease.version} is out (this is ${APP_VERSION})`);
+    } catch (e) {
+      this.setApp({ checkedAt: Date.now(), error: `Couldn't check for Democlip updates: ${(e as Error).message}` });
+    }
+    this.nextAppCheck = Date.now() + 24 * 3_600_000;
+    return this.status.app;
+  }
+
+  /** Downloads and installs the newest release, then exits so the app can be replaced and restarted. */
+  async updateApp(): Promise<void> {
+    if (!canSelfUpdate()) throw new Error("Running from source: update with git pull.");
+    if (this.busy || this.status.phase === "hlae") throw new Error("Democlip is busy; update once it has finished.");
+    if (cs2Running()) throw new Error("Close CS2 first.");
+    if (this.updatingApp) throw new Error("Already updating.");
+    this.updatingApp = true;
+    try {
+      const rel = this.appRelease ?? (this.appRelease = await latestApp());
+      if (!newer(rel.version, APP_VERSION)) throw new Error(`Already up to date (${APP_VERSION}).`);
+      // Nothing new starts while the download runs.
+      const watching = this.st.watching;
+      this.tasks = [];
+      this.log(`updating Democlip ${APP_VERSION} -> ${rel.version}`);
+      await installApp(rel, (busy) => this.setApp({ busy }));
+      this.setApp({ busy: `Installing Democlip ${rel.version}; it restarts by itself` });
+      this.st.watching = watching;
+      this.saveState();
+      setTimeout(() => process.exit(0), 800);
+    } catch (e) {
+      this.updatingApp = false;
+      this.setApp({ busy: null, error: (e as Error).message });
+      throw e;
+    }
   }
 
   private latestRelease: Release | null = null;
@@ -275,16 +352,63 @@ export class Engine extends EventEmitter {
   }
 
   /** Every highlight in a demo, marking the ones already recorded. */
-  planDemo(file: string): { map: string; linkedSteamId: string; players: { steamid: string; name: string }[]; clips: (Clip & { recorded: boolean })[] } {
+  planDemo(file: string): {
+    map: string;
+    linkedSteamId: string;
+    tickRate: number;
+    padBeforeSec: number;
+    padAfterSec: number;
+    players: { steamid: string; name: string }[];
+    rounds: TimelineRound[];
+    clips: (Clip & { recorded: boolean })[];
+    recordedIds: string[];
+  } {
     // Every player's highlights: the picker shows the linked account's first and the rest on request.
     const plan = buildPlan(file, { ...this.cfg, clipOthers: true }, {}, (s) => this.log(s));
     const recorded = new Set(this.library().filter((c) => c.demo === path.resolve(file)).map((c) => c.id));
-    return { map: plan.map, linkedSteamId: this.cfg.linkedSteamId, players: plan.match.players, clips: plan.clips.map((c) => ({ ...c, recorded: recorded.has(c.id) })) };
+    const rounds = plan.match.rounds.map((r) => ({
+      number: r.number,
+      startTick: r.startTick,
+      freezeEndTick: r.freezeEndTick,
+      endTick: r.endTick,
+      lastTick: r.lastTick,
+      winner: r.winner,
+      teams: r.teams,
+      kills: r.kills.map((k) => ({ tick: k.tick, attacker: k.attacker, victim: k.victim, weapon: k.weapon, headshot: k.headshot })),
+    }));
+    return {
+      map: plan.map,
+      linkedSteamId: this.cfg.linkedSteamId,
+      tickRate: plan.tickRate,
+      padBeforeSec: this.cfg.padBeforeSec,
+      padAfterSec: this.cfg.padAfterSec,
+      players: plan.match.players,
+      rounds,
+      clips: plan.clips.map((c) => ({ ...c, recorded: recorded.has(c.id) })),
+      recordedIds: [...recorded],
+    };
   }
 
-  enqueue(demo: string, clipIds: string[] | null): void {
-    this.tasks.push({ demo, clipIds });
-    this.log(`queued ${path.basename(demo)} (${clipIds ? `${clipIds.length} clips` : "automatic"})`);
+  /** The clips a hand-picked run records: highlights by id, plus timeline edits. Throws on a bad edit. */
+  private pickedClips(demo: string, clipIds: string[], edits: ClipEdit[]): { plan: ReturnType<typeof buildPlan>; clips: Clip[] } {
+    // Every player's highlights, as the picker showed them.
+    const plan = buildPlan(demo, { ...this.cfg, clipOthers: true }, {}, (s) => this.log(s));
+    const byId = new Map(plan.clips.map((c) => [c.id, c]));
+    const clips = clipIds.map((id) => byId.get(id)).filter((c): c is Clip => !!c);
+    for (const e of edits) clips.push(editedClip(plan.match, this.cfg, e, e.base ? byId.get(e.base) : undefined));
+    const seen = new Set<string>();
+    return { plan, clips: clips.filter((c) => !seen.has(c.id) && seen.add(c.id)).sort((a, b) => a.parts[0]!.startTick - b.parts[0]!.startTick) };
+  }
+
+  /** Throws if any edit doesn't fit the demo, before it's queued. */
+  checkEdits(demo: string, edits: ClipEdit[]): void {
+    if (edits.length) this.pickedClips(demo, [], edits);
+  }
+
+  enqueue(demo: string, clipIds: string[] | null, edits: ClipEdit[] = []): void {
+    this.tasks.push({ demo, clipIds: clipIds || edits.length ? (clipIds ?? []) : null, edits });
+    const n = (clipIds?.length ?? 0) + edits.length;
+    this.log(`queued ${path.basename(demo)} (${clipIds || edits.length ? plural(n, "clip") : "automatic"})`);
     this.setStatus({});
     this.poke();
   }
@@ -338,7 +462,7 @@ export class Engine extends EventEmitter {
     for (const d of this.listDemos()) {
       const j = this.st.jobs[d.file];
       if (j && (j.status !== "failed" || j.attempts >= MAX_ATTEMPTS)) continue;
-      if (Date.now() - d.mtime < SETTLE_MS || d.queued) continue;
+      if (Date.now() - d.mtime < SETTLE_MS || d.queued || d.file === this.status.demo) continue;
       if (!j && d.mtime < this.st.since) {
         this.st.jobs[d.file] = { status: "skipped", at: Date.now(), attempts: 0 };
         continue;
@@ -392,10 +516,19 @@ export class Engine extends EventEmitter {
 
   private async runTask(t: Task): Promise<void> {
     const prev = this.st.jobs[t.demo];
+    if (!fs.existsSync(t.demo)) {
+      // Usually a fetched demo that an earlier run in the queue already clipped and deleted.
+      this.log(`${path.basename(t.demo)}: skipped, the demo isn't there anymore${prev?.status === "done" ? " (already clipped)" : ""}`);
+      return;
+    }
     this.setStatus({ phase: "planning", demo: t.demo, clip: null, error: null });
     try {
-      const plan = buildPlan(t.demo, this.cfg, { max: t.clipIds ? 0 : this.cfg.watch.maxClipsPerMatch }, (s) => this.log(s));
-      if (t.clipIds) plan.clips = plan.clips.filter((c) => t.clipIds!.includes(c.id));
+      let plan;
+      if (t.clipIds) {
+        const picked = this.pickedClips(t.demo, t.clipIds, t.edits ?? []);
+        plan = picked.plan;
+        plan.clips = picked.clips;
+      } else plan = buildPlan(t.demo, this.cfg, { max: this.cfg.watch.maxClipsPerMatch }, (s) => this.log(s));
       this.log(`${path.basename(t.demo)}: ${plan.map}, ${plan.clips.length} clips`);
       const job: Job = { status: "no-clips", at: Date.now(), attempts: 0, map: plan.map };
       if (plan.clips.length) {
@@ -406,9 +539,13 @@ export class Engine extends EventEmitter {
         });
         job.status = "done";
       }
+      if (t.clipIds && prev?.clips?.length) job.clips = [...new Set([...prev.clips, ...(job.clips ?? [])])];
+      if (t.clipIds && job.status === "no-clips" && prev) job.status = prev.status === "failed" ? "no-clips" : prev.status;
       this.st.jobs[t.demo] = job;
       // The bot keeps its own copy of the demo.
-      if (this.cfg.bot.deleteDemos && path.dirname(path.resolve(t.demo)) === path.resolve(BOT_DEMOS) && !this.stopRequested) {
+      // Keep it while another run for the same demo is still queued.
+      const again = this.tasks.some((o) => o.demo === t.demo);
+      if (this.cfg.bot.deleteDemos && !again && path.dirname(path.resolve(t.demo)) === path.resolve(BOT_DEMOS) && !this.stopRequested) {
         fs.rmSync(t.demo, { force: true });
         this.log(`match bot: deleted the fetched demo ${path.basename(t.demo)}`);
       }
@@ -426,7 +563,8 @@ export class Engine extends EventEmitter {
   async run(): Promise<never> {
     let nextCheck = 0;
     for (;;) {
-      if (!this.busy) await this.maintainHlae();
+      if (!this.busy && Date.now() >= this.nextAppCheck) await this.checkApp();
+      if (!this.busy && !this.updatingApp) await this.maintainHlae();
       if (this.st.watching && Date.now() >= nextCheck) {
         this.setStatus({ phase: "checking" });
         if (botEnabled(this.cfg)) await this.syncBot();
@@ -438,7 +576,7 @@ export class Engine extends EventEmitter {
         nextCheck = Date.now() + this.cfg.watch.pollMinutes * 60_000;
         this.setStatus({ lastCheck: Date.now() });
       }
-      while (this.tasks.length) {
+      while (this.tasks.length && !this.updatingApp) {
         // Never take over CS2 while someone is playing.
         if (cs2Running()) {
           if (this.status.phase !== "waiting-cs2") this.log("CS2 is open: waiting until it closes");
@@ -460,6 +598,7 @@ export class Engine extends EventEmitter {
         const ms = Math.min(
           this.tasks.length ? 15_000 : this.st.watching ? Math.max(1000, nextCheck - Date.now()) : 3_600_000,
           Math.max(1000, this.nextHlaeCheck - Date.now()),
+          Math.max(1000, this.nextAppCheck - Date.now()),
           this.hlaeAsked ? 15_000 : Infinity,
         );
         const t = setTimeout(resolve, ms);
