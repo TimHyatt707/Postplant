@@ -413,6 +413,7 @@ export function ReplayViewer({ replay, title, onClose, actions, initialTick, ini
             playing={clock.playing}
             speed={clock.speed}
             onChange={refresh}
+            player={selected}
             ranges={[
               ...clips.map((c) => ({ startTick: c.startTick, endTick: c.endTick, team: c.team })),
               ...(markIn !== null ? [{ startTick: Math.min(markIn, tick), endTick: Math.max(markIn, tick), marking: true }] : []),

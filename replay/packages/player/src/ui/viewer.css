@@ -622,3 +622,13 @@
 .cs2v-clip-x { width: 26px; height: 26px; border-radius: 7px; border: none; background: none; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; }
 .cs2v-clip-x:hover { color: #fff; background: rgba(255, 77, 94, 0.25); }
 .cs2v-clip-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Selected player's kills, death and ace on the round strip */
+.cs2v-rounds.marked { padding: 9px 0 7px; }
+.cs2v-round-dots { position: absolute; left: 0; right: 0; bottom: -6px; display: flex; justify-content: center; gap: 2px; pointer-events: none; }
+.cs2v-round-dots b { width: 5px; height: 5px; border-radius: 50%; box-shadow: 0 0 0 1px #0b0e14; }
+.cs2v-round-dots b.kill { background: var(--green); }
+.cs2v-round-dots b.death { background: var(--red); }
+.cs2v-round-ace { position: absolute; top: -10px; left: 50%; transform: translateX(-50%); font: normal 700 15px/1 system-ui, sans-serif; pointer-events: none; text-shadow: 0 0 6px currentColor, 0 1px 0 #0b0e14; }
+.cs2v-round-ace.t { color: var(--t); }
+.cs2v-round-ace.ct { color: var(--ct); }
