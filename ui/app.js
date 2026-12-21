@@ -1558,9 +1558,210 @@ let botTest = null;
 
 let botFetch = null;
 
+/** The saved bot's state from /api/bot ({ host, bot, error }), refreshed while Settings is open. */
+let botView = null;
+/** What's typed into the bot panel's forms (kept across redraws; the password is dropped once sent). */
+const botForm = { account: "", password: "", code: "", steamId: "", authCode: "", shareCode: "", backfill: "" };
+/** The bot panel's last action: { pending } or { ok, text } / { error }. */
+let botAction = null;
+let botLogOpen = false;
+let botPoll = null;
+
+function botSaved() {
+  return JSON.stringify(draft.bot) === JSON.stringify(state.settings.settings.bot);
+}
+
+async function loadBot() {
+  botView = await api("GET", "/api/bot").catch((e) => ({ host: null, bot: null, error: e.message }));
+  redrawBotPanel();
+}
+
+/** Redraws only the bot panel, unless something in it has focus (someone is typing). */
+function redrawBotPanel() {
+  const el = document.getElementById("bot-panel");
+  if (!el) return;
+  if (el.contains(document.activeElement) && document.activeElement !== document.body && document.activeElement.tagName !== "BUTTON") return;
+  fill(el, botPanel());
+}
+
+function watchBot() {
+  const want = state.view === "settings" && state.settings?.settings.bot.enabled;
+  if (want && !botPoll) {
+    void loadBot();
+    botPoll = setInterval(() => (state.view === "settings" ? loadBot() : (clearInterval(botPoll), (botPoll = null))), 3000);
+  } else if (!want && botPoll) {
+    clearInterval(botPoll);
+    botPoll = null;
+  }
+}
+
+async function botDo(method, route, body, done) {
+  botAction = { pending: true };
+  redrawBotPanel();
+  try {
+    const out = await api("POST", "/api/bot/manage", { method, route, body });
+    botAction = done ? { ok: true, text: done(out) } : null;
+  } catch (e) {
+    botAction = { error: e.message };
+  }
+  await loadBot();
+}
+
+function botField(key, attrs = {}) {
+  return h("input", { type: "text", value: botForm[key], spellcheck: false, autocomplete: "off", oninput: (e) => (botForm[key] = e.target.value), ...attrs });
+}
+
+/** Logging in, players, older matches: works on the saved bot, Postplant's own or a connected one. */
+function botPanel() {
+  if (!botSaved()) return h("p", { class: "note" }, "Waiting for the settings to save…");
+  if (!botView) return h("p", { class: "note" }, "Checking the bot…");
+  const { host, bot, error } = botView;
+  const busy = botAction?.pending;
+  const out = [];
+  if (host && !host.running) out.push(h("div", { class: "row" }, h("span", { class: "bad" }, host.error ?? "The bot isn't running.")));
+  else if (!bot) out.push(h("div", { class: "row" }, error ? h("span", { class: "bad" }, error) : h("span", { class: "note" }, "Enter the bot's address and token to manage it here.")));
+  if (bot) {
+    const login = bot.login ?? { step: "idle" };
+    out.push(
+      h(
+        "div",
+        { class: "row" },
+        h("label", { class: "l" }, "Steam"),
+        bot.connected
+          ? h("span", { class: "ok" }, `Bot account logged in${bot.account ? ` (${bot.account})` : ""}${bot.accountInUse ? "; a game is running on it, so the bot waits" : ""}`)
+          : h("span", { class: "bad" }, bot.tokenIssue ? `Not logged in: ${bot.tokenIssue}` : "The bot account isn't logged in"),
+      ),
+    );
+    if (login.step === "code") {
+      out.push(
+        h(
+          "div",
+          { class: "row" },
+          h("label", { class: "l" }, "Steam Guard"),
+          botField("code", { placeholder: "5 characters", size: 8, maxlength: 5 }),
+          h("button", { disabled: busy, onclick: () => botDo("POST", "/api/login/code", { code: botForm.code }, () => ((botForm.code = ""), "Code sent")) }, "Send"),
+          h("button", { disabled: busy, onclick: () => botDo("POST", "/api/login/cancel") }, "Cancel"),
+          h("span", { class: login.wrong ? "bad" : "note" }, login.wrong ? "That code was wrong; try the newest one." : login.emailDomain ? `The code Steam emailed to …@${login.emailDomain}` : "The code from the Steam mobile app"),
+        ),
+      );
+    } else if (login.step === "working") {
+      out.push(h("div", { class: "row" }, h("span", { class: "note" }, "Logging in…")));
+    } else {
+      out.push(
+        h(
+          "div",
+          { class: "row" },
+          h("label", { class: "l" }, bot.connected ? "Log in again" : "Log in"),
+          botField("account", { placeholder: "Bot account name", size: 16 }),
+          botField("password", { type: "password", placeholder: "Password", size: 16 }),
+          h(
+            "button",
+            {
+              disabled: busy || !botForm.account.trim() || !botForm.password,
+              onclick: () => {
+                const password = botForm.password;
+                botForm.password = "";
+                botDo("POST", "/api/login", { accountName: botForm.account.trim(), password }, (r) => (r.login?.step === "code" ? "Steam wants a Steam Guard code" : "Logged in"));
+              },
+            },
+            "Log in",
+          ),
+          login.step === "error" ? h("span", { class: "bad" }, login.message) : h("span", { class: "note" }, "An alt account is best. The password goes to Steam only; the bot keeps a login token."),
+        ),
+      );
+    }
+
+    out.push(h("div", { class: "row" }, h("label", { class: "l" }, "Following"), bot.players.length ? null : h("span", { class: "note" }, "No one yet: add yourself below.")));
+    for (const p of bot.players) {
+      out.push(
+        h(
+          "div",
+          { class: "row bot-player" },
+          h("span", { class: "l" }),
+          h("code", {}, p.steamId),
+          p.backfilling ? h("span", { class: "note" }, "fetching older matches") : null,
+          p.error ? h("span", { class: "bad" }, p.error) : null,
+          h("button", { disabled: busy, title: "Stop following this player", onclick: () => confirm(`Stop following ${p.steamId}?`) && botDo("DELETE", `/api/players/${p.steamId}`) }, "Remove"),
+        ),
+      );
+    }
+    out.push(
+      h(
+        "div",
+        { class: "row" },
+        h("label", { class: "l" }, "Add a player"),
+        botField("steamId", { placeholder: "SteamID64 (7656…)", size: 17 }),
+        botField("authCode", { placeholder: "Auth code", size: 14 }),
+        botField("shareCode", { placeholder: "Recent share code CSGO-…", size: 24 }),
+        h(
+          "button",
+          {
+            disabled: busy || !botForm.steamId.trim() || !botForm.authCode.trim() || !botForm.shareCode.trim(),
+            onclick: () =>
+              botDo("POST", "/api/players", { steamId: botForm.steamId.trim(), authCode: botForm.authCode.trim(), shareCode: botForm.shareCode.trim() }, () => {
+                botForm.steamId = botForm.authCode = botForm.shareCode = "";
+                return "Player added";
+              }),
+          },
+          "Add",
+        ),
+      ),
+      h(
+        "div",
+        { class: "row" },
+        h(
+          "span",
+          { class: "note" },
+          "The auth code is under Steam Support → CS2 → match history; the share code comes from Watch → Your Matches in CS2. Use your own, or a friend's who agreed.",
+        ),
+      ),
+      h(
+        "div",
+        { class: "row" },
+        h("label", { class: "l" }, "Older matches"),
+        botField("backfill", { placeholder: "Share code of an older match", size: 30 }),
+        h(
+          "button",
+          {
+            disabled: busy || !botForm.backfill.trim(),
+            onclick: () => botDo("POST", "/api/backfill", { shareCode: botForm.backfill.trim() }, () => ((botForm.backfill = ""), "Fetching that match and every one after it")),
+          },
+          "Fetch from there",
+        ),
+      ),
+    );
+    const downloaded = bot.matches.filter((m) => m.status === "downloaded").length;
+    const waiting = bot.matches.filter((m) => m.status !== "downloaded" && m.status !== "expired" && m.status !== "failed").length;
+    out.push(
+      h(
+        "div",
+        { class: "row" },
+        h("label", { class: "l" }, "Matches"),
+        h("span", { class: "note" }, `${plural(downloaded, "demo")} downloaded${waiting ? `, ${waiting} waiting for Valve` : ""}${bot.lastPoll ? `; last check ${fmtDate(bot.lastPoll)}` : ""}`),
+        h("button", { disabled: busy, onclick: () => botDo("POST", "/api/check", {}, () => "Checking for new matches") }, "Check now"),
+      ),
+    );
+  }
+  if (botAction && !botAction.pending) out.push(h("div", { class: "row" }, botAction.error ? h("span", { class: "bad" }, botAction.error) : h("span", { class: "ok" }, botAction.text)));
+  if (host) {
+    const details = h(
+      "details",
+      { class: "bot-log", ontoggle: (e) => (botLogOpen = e.target.open) },
+      h("summary", {}, "Bot log"),
+      h("pre", {}, host.log.slice(-60).join("\n") || "(nothing yet)"),
+    );
+    details.open = botLogOpen;
+    out.push(details);
+  }
+  return out;
+}
+
 function botSection() {
   const b = draft.bot;
   const live = state.status?.bot;
+  const hosted = b.mode === "hosted";
+  const mode = (value, label) =>
+    h("label", { class: "check" }, h("input", { type: "radio", name: "bot-mode", checked: b.mode === value, onchange: () => ((botAction = null), (botView = null), set("bot.mode", value)) }), label);
   return h(
     "div",
     { class: "section" },
@@ -1568,65 +1769,87 @@ function botSection() {
     h(
       "p",
       { class: "hint" },
-      "Optional. Clips the matches the CS2 2D viewer's match bot downloads, also when it runs on another computer. Matches played after you turn Watch on are fetched and clipped automatically; older ones can be fetched below. The bot keeps its own copies.",
+      "Optional. Downloads your Premier and competitive demos as soon as Valve has them, with a Steam bot account, so Postplant can clip them. Matches played after you turn Watch on are clipped automatically. Postplant can run the bot itself while it's open, or connect to one running all the time in Docker (",
+      h("a", { href: "https://github.com/noman1000/cs2-match-bot", target: "_blank", rel: "noreferrer" }, "cs2-match-bot"),
+      ").",
     ),
     h("div", { class: "row" }, check("bot.enabled", "Use the match bot")),
     b.enabled
       ? [
-          h("div", { class: "row" }, h("label", { class: "l" }, "Address"), text("bot.url", { placeholder: "http://192.168.1.20:8730", class: "wide" })),
-          h("div", { class: "row" }, h("span", { class: "note" }, "The bot built into the 2D viewer app answers at http://127.0.0.1:8731 while the viewer is open.")),
-          h("div", { class: "row" }, h("label", { class: "l" }, "Bot token"), text("bot.token", { type: "password", placeholder: "BOT_TOKEN from the bot's .env", class: "wide" })),
-          h("div", { class: "row" }, h("span", { class: "note" }, "The same token the viewer uses for the bot (48 characters). Not a Steam Web API key.")),
-          h("div", { class: "row" }, check("bot.deleteDemos", "Delete fetched demos once they're clipped")),
-          h(
-            "div",
-            { class: "row" },
-            h("label", { class: "l" }, "Older matches"),
-            h("select", { id: "bot-older" }, [5, 10, 25, 100].map((n) => h("option", { value: n }, n === 100 ? "All" : `Newest ${n}`))),
-            h(
-              "button",
-              {
-                disabled: botFetch?.pending || JSON.stringify(draft.bot) !== JSON.stringify(state.settings.settings.bot),
-                title: "Waiting for the settings to save",
-                onclick: async () => {
-                  botFetch = { pending: true };
-                  renderSettings();
-                  botFetch = await api("POST", "/api/bot/fetch", { count: Number(document.getElementById("bot-older").value) }).catch((e) => ({ ok: false, error: e.message }));
-                  renderSettings();
-                },
-              },
-              botFetch?.pending ? "Fetching…" : "Fetch",
-            ),
-            botFetch && !botFetch.pending
-              ? botFetch.ok
-                ? h("span", { class: "ok" }, botFetch.fetched ? `${plural(botFetch.fetched, "match", "matches")} fetched: clip them under Demos` : "No older matches left to fetch")
-                : h("span", { class: "bad" }, botFetch.error)
-              : h("span", { class: "note" }, "matches played before Watch was on; they show up under Demos to clip"),
-          ),
-          h(
-            "div",
-            { class: "row" },
-            h(
-              "button",
-              {
-                onclick: async () => {
-                  botTest = { pending: true };
-                  renderSettings();
-                  botTest = await api("POST", "/api/bot/test", { url: b.url, token: b.token }).catch((e) => ({ ok: false, error: e.message }));
-                  renderSettings();
-                },
-                disabled: !b.url || !b.token || botTest?.pending,
-              },
-              botTest?.pending ? "Testing…" : "Test",
-            ),
-            botTest && !botTest.pending
-              ? botTest.ok
-                ? h("span", { class: "ok" }, `Connected: following ${plural(botTest.players, "player")}, ${plural(botTest.demos, "demo")} downloaded${botTest.connected ? "" : " (the bot isn't logged in to Steam right now)"}`)
-                : h("span", { class: "bad" }, botTest.error)
-              : live && !live.ok
-                ? h("span", { class: "bad" }, `Last check: ${live.error}`)
-                : null,
-          ),
+          h("div", { class: "row" }, mode("hosted", "Run it in Postplant"), mode("remote", "Connect to a bot (Docker, a server)")),
+          hosted
+            ? [
+                h("div", { class: "row" }, h("label", { class: "l" }, "Steam Web API key"), text("bot.apiKey", { type: "password", placeholder: "32 characters", class: "wide" })),
+                h(
+                  "div",
+                  { class: "row" },
+                  h(
+                    "span",
+                    { class: "note" },
+                    "From ",
+                    h("a", { href: "https://steamcommunity.com/dev/apikey", target: "_blank", rel: "noreferrer" }, "steamcommunity.com/dev/apikey"),
+                    " (any account that has spent $5 on Steam; it only reads match history). The bot runs while Postplant is open, also in the tray, and only this PC can reach it.",
+                  ),
+                ),
+                h("div", { class: "row" }, h("label", { class: "l" }, "Check every"), num("bot.pollMinutes", 2, 120), h("span", { class: "note" }, "minutes")),
+              ]
+            : [
+                h("div", { class: "row" }, h("label", { class: "l" }, "Address"), text("bot.url", { placeholder: "http://192.168.1.20:8730", class: "wide" })),
+                h("div", { class: "row" }, h("label", { class: "l" }, "Bot token"), text("bot.token", { type: "password", placeholder: "BOT_TOKEN from the bot's .env", class: "wide" })),
+                h("div", { class: "row" }, h("span", { class: "note" }, "The install script prints both (48-character token). Not a Steam Web API key.")),
+                h(
+                  "div",
+                  { class: "row" },
+                  h(
+                    "button",
+                    {
+                      onclick: async () => {
+                        botTest = { pending: true };
+                        renderSettings();
+                        botTest = await api("POST", "/api/bot/test", { url: b.url, token: b.token }).catch((e) => ({ ok: false, error: e.message }));
+                        renderSettings();
+                      },
+                      disabled: !b.url || !b.token || botTest?.pending,
+                    },
+                    botTest?.pending ? "Testing…" : "Test",
+                  ),
+                  botTest && !botTest.pending
+                    ? botTest.ok
+                      ? h("span", { class: "ok" }, `Connected: following ${plural(botTest.players, "player")}, ${plural(botTest.demos, "demo")} downloaded${botTest.connected ? "" : " (the bot isn't logged in to Steam right now)"}`)
+                      : h("span", { class: "bad" }, botTest.error)
+                    : live && !live.ok
+                      ? h("span", { class: "bad" }, `Last check: ${live.error}`)
+                      : null,
+                ),
+                h(
+                  "div",
+                  { class: "row" },
+                  h("label", { class: "l" }, "Older demos"),
+                  h("select", { id: "bot-older" }, [5, 10, 25, 100].map((n) => h("option", { value: n }, n === 100 ? "All" : `Newest ${n}`))),
+                  h(
+                    "button",
+                    {
+                      disabled: botFetch?.pending || !botSaved(),
+                      title: "Waiting for the settings to save",
+                      onclick: async () => {
+                        botFetch = { pending: true };
+                        renderSettings();
+                        botFetch = await api("POST", "/api/bot/fetch", { count: Number(document.getElementById("bot-older").value) }).catch((e) => ({ ok: false, error: e.message }));
+                        renderSettings();
+                      },
+                    },
+                    botFetch?.pending ? "Fetching…" : "Fetch",
+                  ),
+                  botFetch && !botFetch.pending
+                    ? botFetch.ok
+                      ? h("span", { class: "ok" }, botFetch.fetched ? `${plural(botFetch.fetched, "match", "matches")} fetched: clip them under Demos` : "No older matches left to fetch")
+                      : h("span", { class: "bad" }, botFetch.error)
+                    : h("span", { class: "note" }, "demos the bot has from before Watch was on; they show up under Demos to clip"),
+                ),
+              ],
+          h("div", { class: "row" }, check("bot.deleteDemos", hosted ? "Delete demos once they're clipped" : "Delete fetched demos once they're clipped (the bot keeps its copy)")),
+          hosted ? h("div", { class: "row" }, h("span", { class: "note" }, "Demos the bot downloads, older ones too, show up under Demos.")) : null,
+          h("div", { id: "bot-panel", class: "bot-panel" }, botPanel()),
         ]
       : null,
   );
@@ -1648,6 +1871,7 @@ function renderSettings() {
   const checks = state.settings.checks;
   const dirty = JSON.stringify(draft) !== JSON.stringify(state.settings.settings);
   if (dirty && !saving.error) scheduleSave();
+  queueMicrotask(watchBot);
   fill(view, 
     h("h2", {}, "Settings"),
     h("p", { class: "sub" }, "Saved to config.json in the app's settings folder."),
@@ -1782,7 +2006,7 @@ function renderSettings() {
               resetArmed = false;
               const keep = draft.bot;
               draft = structuredClone(state.settings.defaults);
-              draft.bot = { ...draft.bot, enabled: keep.enabled, url: keep.url, token: keep.token };
+              draft.bot = { ...draft.bot, enabled: keep.enabled, mode: keep.mode, apiKey: keep.apiKey, url: keep.url, token: keep.token };
               renderSettings();
             },
           },

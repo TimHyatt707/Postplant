@@ -1,0 +1,3 @@
+[submodule "match-bot"]
+	path = match-bot
+	url = https://github.com/noman1000/cs2-match-bot.git
