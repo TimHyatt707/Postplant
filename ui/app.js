@@ -1156,7 +1156,7 @@ function jobRecording(baseRecord, rerender) {
         "div",
         { class: "job-head" },
         h("strong", {}, title),
-        h("span", { class: "note" }, n ? `${plural(n, "setting")} changed from your saved settings; the rest are shown faded` : "Same as your saved settings (Settings → Recording). Changes here are for this job only."),
+        h("span", { class: "note" }, n ? `${plural(n, "setting")} changed from your saved settings, marked in orange` : "Same as your saved settings (Settings → Recording). Changes here are for this job only."),
         h("div", { class: "grow" }),
         h(
           "button",
