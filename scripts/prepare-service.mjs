@@ -3,6 +3,7 @@
 //
 // node.exe is copied from the Node running this script, so build with a Node that runs TypeScript
 // directly (type stripping, Node 22.18+).
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,6 +54,21 @@ for (const name of packages) {
     filter: (src) => !(name === "@laihoe/demoparser2" && skip.has(path.relative(from, src).split(path.sep)[0])),
   });
 }
+
+// The match bot (the match-bot submodule, github.com/noman1000/cs2-match-bot), which the service
+// can run itself: its code and its runtime packages, checked for known vulnerabilities.
+const bot = path.join(root, "match-bot");
+if (!fs.existsSync(path.join(bot, "package.json"))) {
+  console.error("prepare-service: match-bot/ is empty; run `git submodule update --init` first.");
+  process.exit(1);
+}
+const botOut = path.join(out, "match-bot");
+fs.mkdirSync(botOut, { recursive: true });
+for (const name of ["package.json", "package-lock.json", "README.md", "LICENSE"]) fs.copyFileSync(path.join(bot, name), path.join(botOut, name));
+fs.cpSync(path.join(bot, "src"), path.join(botOut, "src"), { recursive: true });
+const npm = (args) => execFileSync(`npm ${args}`, { cwd: botOut, stdio: "inherit", shell: true });
+npm("ci --omit=dev --ignore-scripts --no-fund --no-audit");
+npm("audit --omit=dev --audit-level=low");
 
 // Never ship settings, state, caches or clips, even if they were lying around.
 for (const name of ["config.json", "watch-state.json", "cache", "clips"]) {

@@ -276,9 +276,21 @@ input.mono { font-family: Consolas, monospace; font-size: 13px; max-width: none;
 .job-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 .job-head .grow { flex: 1; }
 .job-sub { margin: 10px 0 2px; font: 700 13px/1 var(--display); letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
-.job-rec .row.same > *, .job-rec .row.same label { opacity: 0.55; }
 .job-rec .row.changed { box-shadow: inset 3px 0 0 var(--accent); padding-left: 10px; background: rgba(245, 165, 36, 0.05); border-radius: 4px; }
 .job-rec .row.sub.changed { padding-left: 36px; }
 .job-rec .row.changed .qval, .job-rec .row.changed label.check { color: #ffcf7a; }
 .toolbar button.active { border-color: var(--accent); }
 .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; text-align: center; }
+
+/* Clip settings over the 2D replay */
+.job-dialog { width: min(980px, calc(100vw - 48px)); max-width: none; max-height: calc(100vh - 48px); padding: 0; border: 0; background: transparent; color: var(--text); overflow: visible; }
+.job-dialog::backdrop { background: rgba(3, 4, 7, 0.72); backdrop-filter: blur(6px); }
+.job-dialog .dialog { width: 100%; max-height: calc(100vh - 48px); }
+.job-dialog .pick { cursor: default; grid-template-columns: 70px 1fr auto auto; }
+.job-dialog .pick:hover { border-color: transparent; background: rgba(255, 255, 255, 0.03); }
+
+/* Match bot panel */
+.bot-panel { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.bot-panel .bot-player code { font-size: 12px; opacity: 0.9; }
+.bot-log summary { cursor: pointer; opacity: 0.75; margin-top: 6px; }
+.bot-log pre { max-height: 220px; overflow: auto; font-size: 11px; line-height: 1.4; padding: 8px; background: rgba(0, 0, 0, 0.3); border-radius: 4px; white-space: pre-wrap; word-break: break-word; }
