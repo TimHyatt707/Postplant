@@ -320,7 +320,8 @@ function openReplay(file, { tick, steamid = state.settings?.effective.linkedStea
   const receive = (event) => {
     if (!replayDialog.open || event.origin !== location.origin || event.source !== frame.contentWindow) return;
     if (event.data?.kind === "postplant:replay-ready") {
-      frame.contentWindow.postMessage({ kind: "postplant:open-demo", file, name, tick, steamid }, location.origin);
+      const pad = state.settings?.settings;
+      frame.contentWindow.postMessage({ kind: "postplant:open-demo", file, name, tick, steamid, padBefore: pad?.padBeforeSec, padAfter: pad?.padAfterSec }, location.origin);
     }
     if (event.data?.kind === "postplant:clip-moment" && Number.isSafeInteger(event.data.tick) &&
         typeof event.data.steamid === "string") {

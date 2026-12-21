@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Replay } from "@cs2v/replay-format";
-import { clipBetween } from "./clips";
+import { clipAround, clipBetween } from "./clips";
 
 const rate = 64;
 const replay = {
@@ -35,5 +35,18 @@ describe("clipBetween", () => {
 
   it("is null between rounds", () => {
     expect(clipBetween(replay, 15000, 16000)).toBeNull();
+  });
+});
+
+describe("clipAround", () => {
+  it("pads the moment and stays inside its round", () => {
+    expect(clipAround(replay, 5000, 4, 2)).toEqual({ round: 3, startTick: 5000 - 4 * rate, endTick: 5000 + 2 * rate });
+    expect(clipAround(replay, 1100, 4, 2)).toEqual({ round: 3, startTick: 1000, endTick: 1100 + 2 * rate });
+    const last = 1000 + 120 * rate;
+    expect(clipAround(replay, last, 0, 0)).toEqual({ round: 3, startTick: last - rate, endTick: last });
+  });
+
+  it("is null between rounds", () => {
+    expect(clipAround(replay, 15000, 4, 2)).toBeNull();
   });
 });

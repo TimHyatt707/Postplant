@@ -38,3 +38,20 @@ export function clipBetween(replay: Replay, markTick: number, otherTick: number)
   }
   return { round: round.number, startTick, endTick };
 }
+
+/**
+ * A clip around one moment, padded like Postplant's automatic highlights and kept inside the round
+ * the moment is in (at least a second long). Null when the moment isn't in any round.
+ */
+export function clipAround(replay: Replay, tick: number, beforeSec: number, afterSec: number): { round: number; startTick: number; endTick: number } | null {
+  const rate = replay.meta.tickRate;
+  const round = replay.rounds.find((r) => tick >= r.startTick && tick <= r.lastTick);
+  if (!round || round.lastTick - round.startTick < rate) return null;
+  let startTick = Math.round(Math.max(round.startTick, tick - beforeSec * rate));
+  let endTick = Math.round(Math.min(round.lastTick, tick + afterSec * rate));
+  if (endTick - startTick < rate) {
+    endTick = Math.min(round.lastTick, startTick + rate);
+    startTick = endTick - rate;
+  }
+  return { round: round.number, startTick, endTick };
+}
