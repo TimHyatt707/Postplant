@@ -15,7 +15,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewWindow, WindowEvent};
 
-const PORT: u16 = 8741;
+const PORT: u16 = 8742;
 
 /// The service we started (none when one was already running, e.g. `pnpm start`).
 struct Service(Mutex<Option<Child>>);
@@ -152,7 +152,7 @@ fn spawn_service(app: &AppHandle) -> Result<(), String> {
         // For the updater: which download replaces this copy, and the exe to start again.
         .env("DEMOCLIP_APP_KIND", if portable_dir().is_some() { "portable" } else { "installed" })
         .env("DEMOCLIP_APP_EXE", std::env::current_exe().map(plain).unwrap_or_default())
-        .env_remove("DEMOCLIP_PORT")
+        .env("DEMOCLIP_PORT", PORT.to_string())
         .stdin(Stdio::null())
         .stdout(log)
         .stderr(err);
@@ -229,7 +229,7 @@ fn port_open() -> bool {
     TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], PORT)), Duration::from_millis(300)).is_ok()
 }
 
-/// True when the clipper's service answers on the port (ours or one started from source).
+/// True when the desktop service answers on its port.
 fn is_postplant() -> bool {
     let Ok(mut s) = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], PORT)), Duration::from_millis(300)) else {
         return false;

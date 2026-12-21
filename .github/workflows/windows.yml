@@ -1,0 +1,117 @@
+name: Windows release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: Set the Windows build version
+        id: version
+        shell: pwsh
+        run: |
+          $package = Get-Content package.json -Raw | ConvertFrom-Json
+          $desktop = Get-Content desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $base = [Version]::Parse($package.version)
+          $version = "$($base.Major).$($base.Minor).$($base.Build + [int]$env:GITHUB_RUN_NUMBER)"
+          $package.version = $version
+          $desktop.version = $version
+          $package | ConvertTo-Json -Depth 32 | Set-Content package.json
+          $desktop | ConvertTo-Json -Depth 32 | Set-Content desktop/src-tauri/tauri.conf.json
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build the installer and portable app
+        run: pnpm --filter postplant-desktop build
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/desktop/src-tauri/target
+      - name: Collect Windows downloads
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $bundle = 'desktop/src-tauri/target/release/bundle'
+          $installer = @(Get-ChildItem -LiteralPath "$bundle/nsis" -Filter '*.exe')
+          if ($installer.Count -ne 1) { throw 'Expected one Windows installer.' }
+          $portable = "$bundle/portable/Postplant_${env:VERSION}_x64-portable.zip"
+          $entries = tar.exe -tf $portable
+          if ($LASTEXITCODE -ne 0 -or 'Postplant/Postplant.exe' -notin $entries -or 'Postplant/service/ui/replay/index.html' -notin $entries) {
+            throw 'The portable package is missing the app or the replay viewer.'
+          }
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item -LiteralPath $installer[0].FullName -Destination dist/Postplant-Setup.exe
+          Copy-Item -LiteralPath $portable -Destination dist/Postplant-Portable.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: postplant-windows-x64
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: postplant-windows-x64
+          path: dist
+      - name: Publish to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" != "$GITHUB_SHA" ]]; then
+            echo "Newer commit on main. Skipping this build."
+            exit 0
+          fi
+          tag="v$VERSION"
+          assets=(dist/Postplant-Setup.exe dist/Postplant-Portable.zip)
+          if release=$(gh release view "$tag" --json isDraft,targetCommitish 2>/dev/null); then
+            if [[ "$(jq -r .targetCommitish <<< "$release")" != "$GITHUB_SHA" ]]; then
+              echo "Release $tag already belongs to another commit." >&2
+              exit 1
+            fi
+            if [[ "$(jq -r .isDraft <<< "$release")" == false ]]; then
+              echo "Release $tag is already published."
+              exit 0
+            fi
+            gh release upload "$tag" "${assets[@]}" --clobber
+          else
+            gh release create "$tag" "${assets[@]}" --draft --target "$GITHUB_SHA" \
+              --title "Postplant $VERSION" --generate-notes
+          fi
+          if [[ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]; then
+            gh release edit "$tag" --draft=false --latest
+          fi

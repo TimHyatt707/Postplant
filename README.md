@@ -55,11 +55,10 @@ pnpm con "<command>"          # send a console command to a running CS2 (debuggi
 
 ## Windows app
 
-Windows releases use these filenames.
-
-- **`Postplant_<version>_x64-setup.exe`**: installs for your user (no admin), with a Start menu
-  entry and an uninstaller.
-- **`Postplant_<version>_x64-portable.zip`**: unzip anywhere and run `Postplant.exe`.
+- [**Download for Windows (x64)**](https://github.com/TimHyatt707/Postplant/releases/latest/download/Postplant-Setup.exe)
+  installs for your user, with a Start menu entry and an uninstaller.
+- [**Portable ZIP**](https://github.com/TimHyatt707/Postplant/releases/latest/download/Postplant-Portable.zip)
+  can be extracted anywhere. Run `Postplant.exe` from the extracted folder.
   Settings, watch state, cache, HLAE and ffmpeg stay in that folder (`data\`, `tools\`);
   `portable.txt` is what makes it portable.
 
@@ -83,15 +82,18 @@ The installed app keeps its settings, watch state and parse cache in
 `%APPDATA%\com.cs2tools.postplant` (with the service's `service.log`), HLAE and ffmpeg in
 `%LOCALAPPDATA%\com.cs2tools.postplant\tools`, and its clips in
 `Videos\Postplant` unless you pick another folder. When run from source, data is stored in the
-project folder. The desktop app reuses an already running Postplant service. On first start
-the installed app copies settings, watch state, and parse cache from Democlip or CS2 Autoclip
-if present.
+project folder. The desktop app runs its own local service on port 8742 so its update controls
+are available while a source preview is running on port 8741. On first start the installed app
+copies settings, watch state, and parse cache from Democlip or CS2 Autoclip if present.
 
-**Updates**: the app checks the Postplant GitHub repository for a new release once a day and shows a banner when one is
-out. **Update now** (or **Settings → App**) downloads it, checks its SHA-256, closes Postplant,
-installs it and starts it again. The installed app runs the new installer quietly; the portable
-one replaces its exe and `service` folder and keeps `data` and `tools`. Run from source, update
-with `git pull`.
+Postplant checks GitHub Releases automatically when it starts and then daily. **Update now**
+downloads and verifies the new build, installs it, and restarts Postplant. The portable updater
+replaces the EXE and `service` folder and keeps `data` and `tools`. Run from source, update with
+`git pull`.
+
+GitHub Actions builds pull requests for review. Successful builds of `main`, including PR merges,
+publish a new version to [GitHub Releases](https://github.com/TimHyatt707/Postplant/releases).
+The download links above always point to the latest published Windows build.
 
 ## HLAE
 

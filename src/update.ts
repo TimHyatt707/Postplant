@@ -22,7 +22,8 @@ export const canSelfUpdate = () => APP_KIND !== "source" && !!APP_EXE && fs.exis
 export async function latestApp(): Promise<Release> {
   const rel = await releaseJson(APP_API);
   const portable = APP_KIND === "portable";
-  return asset(rel, (n) => (portable ? /^Postplant_.*_x64-portable\.zip$/i.test(n) : /^Postplant_.*_x64-setup\.exe$/i.test(n)), portable ? "portable app" : "installer");
+  const filename = portable ? "Postplant-Portable.zip" : "Postplant-Setup.exe";
+  return asset(rel, (name) => name === filename, portable ? "portable app" : "installer");
 }
 
 const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
@@ -58,8 +59,12 @@ export async function installApp(rel: Release, progress: (s: string) => void): P
   } else {
     const setup = path.join(work, `Postplant_${rel.version}_x64-setup.exe`);
     await download(rel, setup, `Postplant ${rel.version}`, progress);
-    // /P: passive (progress bar only), /R: start the app when done.
-    finish = `Start-Process -FilePath ${q(setup)} -ArgumentList '/P','/R' -Wait\nRemove-Item -LiteralPath ${q(work)} -Recurse -Force -ErrorAction SilentlyContinue`;
+    // /P is passive, /UPDATE preserves the installation, and /R restarts the app.
+    finish = [
+      `$installer = Start-Process -FilePath ${q(setup)} -ArgumentList '/P','/UPDATE','/R' -Wait -PassThru`,
+      'if ($installer.ExitCode -ne 0) { throw "Postplant setup exited with code $($installer.ExitCode)." }',
+      `Remove-Item -LiteralPath ${q(work)} -Recurse -Force -ErrorAction SilentlyContinue`,
+    ].join("\n");
   }
   const script = [
     "$ErrorActionPreference = 'Continue'",
