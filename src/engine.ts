@@ -11,6 +11,7 @@ import { cs2Running, recordPlan, readLibraryIndex, type ClipRecord } from "./rec
 import { editedClip, type Clip, type ClipEdit } from "./highlights.ts";
 import { APP_KIND, APP_VERSION, canSelfUpdate, installApp, latestApp } from "./update.ts";
 import { BOT_DEMOS, botEnabled, fetchNewBotDemos } from "./bot.ts";
+import { adoptCarriedOverJobs } from "./carry-over.ts";
 
 
 export type JobStatus = "done" | "no-clips" | "failed" | "skipped";
@@ -278,7 +279,12 @@ export class Engine extends EventEmitter {
 
   private loadState(): WatchState {
     try {
-      return JSON.parse(fs.readFileSync(STATE_FILE, "utf8")) as WatchState;
+      const st = JSON.parse(fs.readFileSync(STATE_FILE, "utf8")) as WatchState;
+      if (adoptCarriedOverJobs(st.jobs, BOT_DEMOS)) {
+        this.st = st;
+        this.saveState();
+      }
+      return st;
     } catch {
       return { since: Date.now(), jobs: {} };
     }
