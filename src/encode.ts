@@ -28,10 +28,12 @@ export function videoArgs(opts: Pick<RecordOptions, "codec" | "encoder" | "crf" 
   if (opts.customArgs.trim()) return opts.customArgs.trim();
   const name = NAMES[opts.encoder][opts.codec];
   const args = [`-c:v ${name}`, "-pix_fmt yuv420p"];
-  if (opts.rateMode === "bitrate") {
-    // Average bitrate with some headroom for busy moments (smoke, flashes, fast turns).
+  if (opts.rateMode === "bitrate" || opts.rateMode === "size") {
+    // "bitrate": an average with headroom for busy moments (smoke, flashes, fast turns).
+    // "size": videoKbps is already the clip's budget, so peaks get little room (a clip that still
+    // ends up over the limit is re-encoded to fit).
     const b = Math.round(opts.videoKbps);
-    const rate = `-b:v ${b}k -maxrate ${Math.round(b * 1.5)}k -bufsize ${b * 2}k`;
+    const rate = opts.rateMode === "size" ? `-b:v ${b}k -maxrate ${Math.round(b * 1.25)}k -bufsize ${b * 2}k` : `-b:v ${b}k -maxrate ${Math.round(b * 1.5)}k -bufsize ${b * 2}k`;
     if (opts.encoder === "cpu") args.push(opts.codec === "hevc" ? `-preset fast ${rate}` : `-preset veryfast ${rate}`);
     if (opts.encoder === "amf") args.push(`-quality quality -rc vbr_peak ${rate}`);
     if (opts.encoder === "nvenc") args.push(`-preset p5 -rc vbr ${rate}`);
@@ -46,6 +48,14 @@ export function videoArgs(opts: Pick<RecordOptions, "codec" | "encoder" | "crf" 
   // hvc1 lets browsers, Windows and Apple players open H.265 MP4s.
   if (opts.codec === "hevc") args.push("-tag:v hvc1");
   return args.join(" ");
+}
+
+/**
+ * Video bitrate for a clip of `seconds` to stay under `mb` (10^6 bytes) with this audio bitrate:
+ * 5% is left for the MP4 container and encoder overshoot. The UI shows the same numbers.
+ */
+export function sizeVideoKbps(mb: number, seconds: number, audioKbps: number): number {
+  return Math.max(300, Math.floor((mb * 8000 * 0.95) / Math.max(1, seconds) - audioKbps - 8));
 }
 
 /** What can't go into the custom options (HLAE's command quotes them). */
@@ -91,7 +101,7 @@ export function workingEncoders(ffmpeg: string): Promise<EncoderSupport[]> {
 export interface EncodeInfo {
   codec: Codec;
   encoder: Encoder;
-  rateMode: "crf" | "bitrate";
+  rateMode: "crf" | "bitrate" | "size";
   crf: number;
   videoKbps: number;
   audioKbps: number;
@@ -136,7 +146,7 @@ export function estimateSize(now: EncodeInfo, past: { enc: EncodeInfo; bytes: nu
     if (!same.length) return { kbps: null, basis: "none", clips: 0, avgSeconds };
     return { kbps: median(same.map((p) => (p.bytes * 8) / 1000 / p.seconds)), basis: "clips", clips: same.length, avgSeconds };
   }
-  if (now.rateMode === "bitrate") return { kbps: now.videoKbps + now.audioKbps, basis: "exact", clips: 0, avgSeconds };
+  if (now.rateMode === "bitrate" || now.rateMode === "size") return { kbps: now.videoKbps + now.audioKbps, basis: "exact", clips: 0, avgSeconds };
   // CRF: from your own clips with the same codec and encoder, scaled to the current settings.
   const same = usable.filter((p) => !p.enc.customArgs.trim() && p.enc.rateMode === "crf" && p.enc.codec === now.codec && p.enc.encoder === now.encoder);
   if (same.length) {

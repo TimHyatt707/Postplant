@@ -253,3 +253,17 @@ input.mono { font-family: Consolas, monospace; font-size: 13px; max-width: none;
 .tl-edit .meta { color: var(--faint); font-size: 12.5px; }
 .pick.sel { border-color: var(--text); }
 .banner a { margin-left: 8px; }
+.row.sub { padding-left: 26px; margin: 0; color: inherit; }
+.savebar .grow { flex: 1; }
+.savebar #save-state.bad { color: var(--bad); }
+/* Per-job recording settings in the highlights picker */
+.job-rec { border: 1px solid var(--line-strong); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; background: rgba(255, 255, 255, 0.025); }
+.job-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.job-head .grow { flex: 1; }
+.job-sub { margin: 10px 0 2px; font: 700 13px/1 var(--display); letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+.job-rec .row.same > *, .job-rec .row.same label { opacity: 0.55; }
+.job-rec .row.changed { box-shadow: inset 3px 0 0 var(--accent); padding-left: 10px; background: rgba(245, 165, 36, 0.05); border-radius: 4px; }
+.job-rec .row.sub.changed { padding-left: 36px; }
+.job-rec .row.changed .qval, .job-rec .row.changed label.check { color: #ffcf7a; }
+.toolbar button.active { border-color: var(--accent); }
+.badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; text-align: center; }

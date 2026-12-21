@@ -164,8 +164,16 @@ export interface RecordOptions {
   codec: "h264" | "hevc";
   /** AAC audio bitrate in kbps. */
   audioKbps: number;
-  /** "crf": constant quality (size varies with the action); "bitrate": a target average bitrate. */
-  rateMode: "crf" | "bitrate";
+  /** Music kit audio (round start and end music, MVP anthems) in clips; off mutes it. */
+  musicKit: boolean;
+  /** Clips with the kill that wins the round keep the music (even with musicKit off) and run on through the MVP anthem. */
+  musicRoundWin: boolean;
+  /** "crf": constant quality (size varies with the action); "bitrate": a target average bitrate; "size": each clip under maxClipMB. */
+  rateMode: "crf" | "bitrate" | "size";
+  /** For rateMode "size": the most a clip may weigh, in MB (10^6 bytes). */
+  maxClipMB: number;
+  /** Run CS2 windowed off-screen and muted in Windows while recording (the clips keep their sound). */
+  hideGame: boolean;
   /** Target video bitrate in kbps, for rateMode "bitrate". */
   videoKbps: number;
   /** "cpu" (x264/x265) or a GPU's encoder: "amf" (AMD), "nvenc" (NVIDIA), "qsv" (Intel). */
@@ -233,7 +241,11 @@ const DEFAULTS: Config = {
     crf: 20,
     codec: "h264",
     audioKbps: 192,
+    musicKit: true,
+    musicRoundWin: false,
     rateMode: "crf",
+    maxClipMB: 25,
+    hideGame: false,
     videoKbps: 30_000,
     encoder: "cpu",
     customArgs: "",
@@ -296,6 +308,58 @@ function readRecord(raw: (Partial<RecordOptions> & { hideDemoUi?: boolean }) | u
   // Older settings had only this one switch.
   if (hideDemoUi === false && !rest.hud) hud.playbackBar = true;
   return { ...DEFAULTS.record, ...rest, hud };
+}
+
+/** Recording settings one job may change (the rest, like folders and custom ffmpeg options, stay global). */
+export type JobRecordOptions = Partial<Pick<RecordOptions, "resolution" | "width" | "height" | "fps" | "codec" | "encoder" | "rateMode" | "crf" | "videoKbps" | "maxClipMB" | "audioKbps" | "musicKit" | "musicRoundWin" | "hideGame">> & { hud?: Partial<HudOptions> };
+
+/** Checks one job's recording changes; throws a readable error on anything else. */
+export function checkJobRecord(raw: unknown): JobRecordOptions {
+  if (raw == null) return {};
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("Bad recording settings.");
+  const out: Record<string, unknown> = {};
+  const oneOf = (k: string, v: unknown, list: readonly unknown[]) => {
+    if (!list.includes(v)) throw new Error(`Bad value for ${k}.`);
+    out[k] = v;
+  };
+  const range = (k: string, v: unknown, lo: number, hi: number) => {
+    if (typeof v !== "number" || !Number.isFinite(v) || v < lo || v > hi) throw new Error(`${k} must be between ${lo} and ${hi}.`);
+    out[k] = Math.round(v);
+  };
+  for (const [k, v] of Object.entries(raw)) {
+    if (k === "resolution") oneOf(k, v, ["game", "fixed"]);
+    else if (k === "width") range(k, v, 640, 7680);
+    else if (k === "height") range(k, v, 480, 4320);
+    else if (k === "fps") oneOf(k, v, [30, 60, 120]);
+    else if (k === "codec") oneOf(k, v, ["h264", "hevc"]);
+    else if (k === "encoder") oneOf(k, v, ["cpu", "amf", "nvenc", "qsv"]);
+    else if (k === "rateMode") oneOf(k, v, ["crf", "bitrate", "size"]);
+    else if (k === "crf") range(k, v, 0, 51);
+    else if (k === "videoKbps") range(k, v, 300, 500_000);
+    else if (k === "maxClipMB") range(k, v, 1, 4000);
+    else if (k === "audioKbps") range(k, v, 64, 512);
+    else if (k === "musicKit" || k === "musicRoundWin" || k === "hideGame") oneOf(k, v, [true, false]);
+    else if (k === "hud") {
+      if (!v || typeof v !== "object") throw new Error("Bad on-screen settings.");
+      const hud: Record<string, boolean> = {};
+      for (const [hk, hv] of Object.entries(v)) {
+        if (!(hk in DEFAULTS.record.hud) || typeof hv !== "boolean") throw new Error(`Bad on-screen setting ${hk}.`);
+        hud[hk] = hv;
+      }
+      out.hud = hud;
+    } else throw new Error(`${k} can't be changed per recording.`);
+  }
+  return out as JobRecordOptions;
+}
+
+/** The saved recording settings with one job's changes on top. */
+export function withJobRecord(base: RecordOptions, job: JobRecordOptions | undefined): RecordOptions {
+  return job ? { ...base, ...job, hud: { ...base.hud, ...job.hud } } : base;
+}
+
+/** A fresh copy of the default settings (for "Reset to defaults"). */
+export function defaultSettings(): Config {
+  return structuredClone(DEFAULTS);
 }
 
 export function writeSettings(cfg: Config, file = CONFIG_FILE): void {

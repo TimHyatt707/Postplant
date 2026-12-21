@@ -6,8 +6,9 @@ import { spawn, execFileSync } from "node:child_process";
 import { CS2_DIR, DATA, STEAM, type HudOptions, type RecordOptions, resolveHlaeDir } from "./config.ts";
 import type { Clip } from "./highlights.ts";
 import { NetCon, sleep } from "./netcon.ts";
-import { customArgsProblem, videoArgs, type EncodeInfo } from "./encode.ts";
+import { customArgsProblem, sizeVideoKbps, videoArgs, type EncodeInfo } from "./encode.ts";
 import { demoPlayedAt } from "./parse.ts";
+import { hideGame, type GameHider } from "./hide.ts";
 
 const DEFAULT_CS2 = path.join(CS2_DIR, "game/bin/win64/cs2.exe");
 
@@ -60,10 +61,14 @@ export function cs2Running(): boolean {
   }
 }
 
-function launch(opts: RecordOptions, cs2Exe: string, log: Log): void {
+function launch(opts: RecordOptions, cs2Exe: string, log: Log, steamid?: string): void {
   const dir = hlaeDir(opts);
   const args = ["-steam", "-insecure", "-novid", "-console", `-netconport ${opts.netconPort}`];
-  if (opts.resolution === "fixed") args.push("-fullscreen", `-w ${opts.width}`, `-h ${opts.height}`);
+  if (opts.hideGame) {
+    // Hidden: a borderless window that can sit off-screen (fullscreen can't be moved away).
+    const size = opts.resolution === "fixed" ? { width: opts.width, height: opts.height } : (gameResolution(steamid) ?? { width: 1920, height: 1080 });
+    args.push("-windowed", "-noborder", `-w ${size.width}`, `-h ${size.height}`);
+  } else if (opts.resolution === "fixed") args.push("-fullscreen", `-w ${opts.width}`, `-h ${opts.height}`);
   if (opts.launchOptions.trim()) args.push(opts.launchOptions.trim());
   log(`launching CS2 through HLAE (${opts.resolution === "fixed" ? `${opts.width}x${opts.height}` : "your game resolution"})`);
   // HLAE parses its own command line, so the inner quotes have to survive as written.
@@ -248,6 +253,26 @@ function stitch(opts: RecordOptions, parts: string[], out: string): void {
   fs.rmSync(list);
 }
 
+/**
+ * For the file size limit: re-encodes a clip that came out over `limit` bytes (encoders can
+ * overshoot), lowering the bitrate until it fits. The audio is kept as it is.
+ */
+function fitToSize(opts: RecordOptions, file: string, limit: number, seconds: number, videoKbps: number, log: Log): number {
+  let kbps = videoKbps;
+  for (let i = 0; i < 3; i++) {
+    const size = fs.statSync(file).size;
+    if (size <= limit) return kbps;
+    kbps = Math.max(200, Math.floor(kbps * (limit / size) * 0.95));
+    log(`  ${(size / 1e6).toFixed(1)} MB is over the ${(limit / 1e6).toFixed(0)} MB limit; re-encoding at ${kbps} kbps`);
+    const tmp = file.replace(/\.mp4$/i, ".fit.mp4");
+    const args = videoArgs({ ...opts, customArgs: "", rateMode: "size", videoKbps: kbps }).split(/\s+/);
+    ffmpeg(opts, ["-i", file, ...args, "-c:a", "copy", "-t", String(Math.ceil(seconds + 1)), tmp]);
+    fs.renameSync(tmp, file);
+  }
+  if (fs.statSync(file).size > limit) log(`  still over the limit after re-encoding (${(fs.statSync(file).size / 1e6).toFixed(1)} MB)`);
+  return kbps;
+}
+
 /** "2026-12-13 0609": when the match was played, for flat clip names. */
 function matchStamp(ms: number): string {
   const d = new Date(ms);
@@ -356,15 +381,25 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
   const saved = backupVideoConfigs();
   // Reuse a CS2 that is already listening on our console port (handy while developing); otherwise start one.
   let launched = false;
+  let hider: GameHider | null = null;
   try {
     await con.connect(1500);
     log("using the CS2 that is already running");
     await run(con, "echo ready", 5000);
   } catch {
     if (cs2Running()) throw new Error("CS2 is running without HLAE's console port: close it first");
-    launch(opts, cs2Exe, log);
+    if (opts.hideGame) {
+      hider = await hideGame(log);
+      log("hiding CS2 while it records (off-screen, muted in Windows)");
+    }
+    launch(opts, cs2Exe, log, (plan as { linkedSteamId?: string }).linkedSteamId);
     launched = true;
-    await waitForGame(con, log);
+    try {
+      await waitForGame(con, log);
+    } catch (e) {
+      await hider?.stop();
+      throw e;
+    }
   }
 
   // The demo has to be inside the game's csgo folder; copy it in if it isn't.
@@ -439,6 +474,20 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
       log(`[${ci + 1}/${plan.clips.length}] ${clip.title}`);
       const parts: string[] = [];
       const seenBefore = new Set(fs.readdirSync(rawDir));
+      const clipSeconds = clip.parts.reduce((s, p) => s + (p.endTick - p.startTick) / plan.tickRate, 0);
+      // File size limit: this clip's own bitrate, from its length and the audio bitrate.
+      const sized = opts.rateMode === "size" && !opts.customArgs.trim();
+      let clipKbps = sized ? sizeVideoKbps(opts.maxClipMB, clipSeconds, opts.audioKbps || 192) : opts.videoKbps;
+      if (sized) {
+        await run(con, `mirv_streams settings add ffmpeg democlip${ci} "${videoArgs({ ...opts, videoKbps: clipKbps })} {QUOTE}{AFX_OUTPUT_FILE}{QUOTE}"`);
+        await run(con, `mirv_streams record screen settings democlip${ci}`);
+      }
+      // Music kit audio: the player's own music volume, muted, or turned up when it's muted but wanted.
+      const music = opts.musicKit !== false || (opts.musicRoundWin && !!clip.roundWin);
+      if (music) {
+        const own = restoreCvars.get("snd_musicvolume") ?? (await getCvar(con, "snd_musicvolume"));
+        if (own !== null) await change("snd_musicvolume", Number(own) > 0 ? own : "0.5");
+      } else await change("snd_musicvolume", "0");
       if (opts.hud.killfeed) {
         // The clipped player's kills get CS2's "your kill" outline; others can be left out.
         await run(con, "mirv_deathmsg filter clear");
@@ -477,6 +526,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
       }
       const out = path.join(outDir, safeName(`${prefix}${clip.title}.mp4`));
       stitch(opts, parts, out);
+      if (sized) clipKbps = fitToSize(opts, out, opts.maxClipMB * 1e6, clipSeconds, clipKbps, log);
       written.push(out);
       // The raw takes and parts are only needed until the clip is joined.
       for (const d of fs.readdirSync(rawDir)) if (!seenBefore.has(d)) fs.rmSync(path.join(rawDir, d), { recursive: true, force: true });
@@ -493,10 +543,10 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
         map: plan.map,
         demo: plan.demo,
         demoTime,
-        seconds: clip.parts.reduce((s, p) => s + (p.endTick - p.startTick) / plan.tickRate, 0),
+        seconds: clipSeconds,
         recordedAt: Date.now(),
         bytes: fs.statSync(out).size,
-        enc: encodeInfo(opts, clip.steamid),
+        enc: encodeInfo({ ...opts, videoKbps: clipKbps }, clip.steamid),
       });
       log(`  -> ${out}`);
     }
@@ -511,6 +561,8 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
         log("couldn't set CS2's settings back; they will be on the next recording");
       }
     }
+    // Window and Windows mixer back before CS2 quits (Windows remembers an app's mute).
+    if (hider) await hider.stop();
     if (launched) {
       con.send("quit");
       for (let i = 0; i < 60 && cs2Running(); i++) await sleep(1000);

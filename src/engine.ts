@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { EventEmitter } from "node:events";
-import { DATA, loadConfig, resolveHlaeDir, type Config } from "./config.ts";
+import { DATA, loadConfig, resolveHlaeDir, withJobRecord, type Config, type JobRecordOptions } from "./config.ts";
 import { hasFfmpeg, installFfmpeg, installHlae, installedVersion, latestHlae, newer, type Release } from "./hlae.ts";
 import { buildPlan } from "./plan.ts";
 import { demoMap, demoPlayedAt } from "./parse.ts";
@@ -99,6 +99,8 @@ interface Task {
   clipIds: string[] | null;
   /** Clips set by hand on the timeline. */
   edits?: ClipEdit[];
+  /** Recording settings changed for this job only. */
+  record?: JobRecordOptions;
 }
 
 /** A round as the timeline draws it. */
@@ -390,9 +392,9 @@ export class Engine extends EventEmitter {
   }
 
   /** The clips a hand-picked run records: highlights by id, plus timeline edits. Throws on a bad edit. */
-  private pickedClips(demo: string, clipIds: string[], edits: ClipEdit[]): { plan: ReturnType<typeof buildPlan>; clips: Clip[] } {
-    // Every player's highlights, as the picker showed them.
-    const plan = buildPlan(demo, { ...this.cfg, clipOthers: true }, {}, (s) => this.log(s));
+  private pickedClips(demo: string, clipIds: string[], edits: ClipEdit[], record?: JobRecordOptions): { plan: ReturnType<typeof buildPlan>; clips: Clip[] } {
+    // Every player's highlights, as the picker showed them (with this job's music play-out).
+    const plan = buildPlan(demo, { ...this.cfg, clipOthers: true, record: withJobRecord(this.cfg.record, record) }, {}, (s) => this.log(s));
     const byId = new Map(plan.clips.map((c) => [c.id, c]));
     const clips = clipIds.map((id) => byId.get(id)).filter((c): c is Clip => !!c);
     for (const e of edits) clips.push(editedClip(plan.match, this.cfg, e, e.base ? byId.get(e.base) : undefined));
@@ -405,10 +407,11 @@ export class Engine extends EventEmitter {
     if (edits.length) this.pickedClips(demo, [], edits);
   }
 
-  enqueue(demo: string, clipIds: string[] | null, edits: ClipEdit[] = []): void {
-    this.tasks.push({ demo, clipIds: clipIds || edits.length ? (clipIds ?? []) : null, edits });
+  enqueue(demo: string, clipIds: string[] | null, edits: ClipEdit[] = [], record?: JobRecordOptions): void {
+    const job = record && Object.keys(record).length ? record : undefined;
+    this.tasks.push({ demo, clipIds: clipIds || edits.length ? (clipIds ?? []) : null, edits, record: job });
     const n = (clipIds?.length ?? 0) + edits.length;
-    this.log(`queued ${path.basename(demo)} (${clipIds || edits.length ? plural(n, "clip") : "automatic"})`);
+    this.log(`queued ${path.basename(demo)} (${clipIds || edits.length ? plural(n, "clip") : "automatic"}${job ? `, own recording settings: ${Object.keys(job).join(", ")}` : ""})`);
     this.setStatus({});
     this.poke();
   }
@@ -525,7 +528,7 @@ export class Engine extends EventEmitter {
     try {
       let plan;
       if (t.clipIds) {
-        const picked = this.pickedClips(t.demo, t.clipIds, t.edits ?? []);
+        const picked = this.pickedClips(t.demo, t.clipIds, t.edits ?? [], t.record);
         plan = picked.plan;
         plan.clips = picked.clips;
       } else plan = buildPlan(t.demo, this.cfg, { max: this.cfg.watch.maxClipsPerMatch }, (s) => this.log(s));
@@ -533,7 +536,7 @@ export class Engine extends EventEmitter {
       const job: Job = { status: "no-clips", at: Date.now(), attempts: 0, map: plan.map };
       if (plan.clips.length) {
         this.setStatus({ phase: "recording" });
-        job.clips = await recordPlan(plan, this.cfg.record, (s) => this.log(`  ${s}`), {
+        job.clips = await recordPlan(plan, withJobRecord(this.cfg.record, t.record), (s) => this.log(`  ${s}`), {
           onClip: (index, count, clip) => this.setStatus({ clip: { index, count, title: clip.title } }),
           shouldStop: () => this.stopRequested,
         });

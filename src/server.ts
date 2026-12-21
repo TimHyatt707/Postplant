@@ -3,7 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
-import { ROOT, readSettings, resolveHlaeDir, writeSettings, type Config } from "./config.ts";
+import { ROOT, checkJobRecord, readSettings, defaultSettings, resolveHlaeDir, writeSettings, type Config } from "./config.ts";
 import { Engine } from "./engine.ts";
 import type { ClipEdit } from "./highlights.ts";
 import { botStatus } from "./bot.ts";
@@ -179,7 +179,7 @@ const server = http.createServer(async (req, res) => {
     if (route === "GET /api/status") return send(res, 200, engine.status);
     if (route === "GET /api/settings") {
       const cfg = engine.cfg;
-      return send(res, 200, { settings: readSettings(), effective: { linkedSteamId: cfg.linkedSteamId, folders: cfg.watch.folders, outDir: cfg.record.outDir }, checks: checks(cfg) });
+      return send(res, 200, { settings: readSettings(), defaults: defaultSettings(), effective: { linkedSteamId: cfg.linkedSteamId, folders: cfg.watch.folders, outDir: cfg.record.outDir }, checks: checks(cfg) });
     }
     if (route === "PUT /api/settings") {
       const next = await body<Config>(req);
@@ -234,16 +234,18 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, engine.planDemo(file));
     }
     if (route === "POST /api/record") {
-      const { file, clipIds, edits } = await body<{ file: string; clipIds: string[] | null; edits?: ClipEdit[] }>(req);
+      const { file, clipIds, edits, record } = await body<{ file: string; clipIds: string[] | null; edits?: ClipEdit[]; record?: unknown }>(req);
       if (!/\.dem$/i.test(file) || !fs.existsSync(file)) return send(res, 400, { error: "Demo not found." });
       if (clipIds != null && (!Array.isArray(clipIds) || clipIds.some((id) => typeof id !== "string"))) return send(res, 400, { error: "Bad clip list." });
       if (edits != null && !Array.isArray(edits)) return send(res, 400, { error: "Bad clip edits." });
+      let job;
       try {
+        job = checkJobRecord(record);
         engine.checkEdits(path.resolve(file), edits ?? []);
       } catch (e) {
         return send(res, 400, { error: (e as Error).message });
       }
-      engine.enqueue(path.resolve(file), clipIds, edits ?? []);
+      engine.enqueue(path.resolve(file), clipIds, edits ?? [], job);
       return send(res, 200, { ok: true });
     }
     if (route === "POST /api/watch") {

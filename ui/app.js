@@ -523,6 +523,7 @@ async function loadDemos() {
 }
 
 async function openPicker(file) {
+  loadEncoders();
   const name = file.split(/[\\/]/).pop();
   openModal(h("div", { class: "dialog" }, h("div", { class: "dialog-head" }, h("h3", {}, name)), h("div", { class: "dialog-body" }, "Reading the demo…")));
   let plan;
@@ -533,6 +534,62 @@ async function openPicker(file) {
     return;
   }
   const tr = plan.tickRate || 64;
+
+  // This job's recording settings: a copy of the saved ones that can be changed for this job only.
+  if (!state.settings) await loadSettings();
+  const baseRecord = state.settings.settings.record;
+  let job = structuredClone(baseRecord);
+  let jobOpen = false;
+  const setKey = (o, k, v) => {
+    const ks = k.split(".");
+    const last = ks.pop();
+    ks.reduce((x, p) => x[p], o)[last] = v;
+  };
+  pickerRefresh = () => !modal.classList.contains("hidden") && modal.querySelector(".job-rec") && render();
+  const jobCtx = { r: job, base: baseRecord, set: (k, v) => (setKey(job, k, v), render()), redraw: () => render(), id: "job" };
+  /** What this job changes, as the server takes it. */
+  const jobChanges = () => {
+    const out = {};
+    for (const k of ["resolution", "width", "height", "fps", "codec", "encoder", "rateMode", "crf", "videoKbps", "maxClipMB", "audioKbps", "musicKit", "musicRoundWin", "hideGame"])
+      if (JSON.stringify(job[k]) !== JSON.stringify(baseRecord[k])) out[k] = job[k];
+    const hud = {};
+    for (const k of Object.keys(baseRecord.hud)) if (job.hud[k] !== baseRecord.hud[k]) hud[k] = job.hud[k];
+    if (Object.keys(hud).length) out.hud = hud;
+    return out;
+  };
+  const changedCount = () => {
+    const c = jobChanges();
+    return Object.keys(c).filter((k) => k !== "hud").length + Object.keys(c.hud ?? {}).length;
+  };
+  const jobPanel = () => {
+    const n = changedCount();
+    return h(
+      "div",
+      { class: "job-rec" },
+      h(
+        "div",
+        { class: "job-head" },
+        h("strong", {}, "Recording settings for this job"),
+        h("span", { class: "note" }, n ? `${plural(n, "setting")} changed from your saved settings; the rest are shown faded` : "Same as your saved settings (Settings → Recording). Changes here are for this job only."),
+        h("div", { class: "grow" }),
+        h(
+          "button",
+          {
+            disabled: !n,
+            onclick: () => {
+              job = structuredClone(baseRecord);
+              jobCtx.r = job;
+              render();
+            },
+          },
+          "Reset to saved settings",
+        ),
+      ),
+      recordRows(jobCtx),
+      h("div", { class: "job-sub" }, "On screen in clips"),
+      hudRows(jobCtx),
+    );
+  };
   const nameOf = new Map(plan.players.map((p) => [p.steamid, p.name]));
   const linkedIn = plan.players.some((p) => p.steamid === plan.linkedSteamId);
   const recordedIds = new Set(plan.recordedIds ?? plan.clips.filter((c) => c.recorded).map((c) => c.id));
@@ -807,9 +864,17 @@ async function openPicker(file) {
             { class: "toolbar" },
             h("label", { class: "check" }, "Player ", playerSelect()),
             h("div", { class: "grow" }),
+            h(
+              "button",
+              { class: jobOpen ? "active" : "", onclick: () => ((jobOpen = !jobOpen), render()), title: "Change recording settings for this job only" },
+              "Recording settings",
+              changedCount() ? h("span", { class: "badge" }, changedCount()) : null,
+              jobOpen ? " ▴" : " ▾",
+            ),
             h("button", { onclick: () => (list.forEach((c) => !recordedIds.has(c.id) && picked.add(c.id)), render()) }, "Select all"),
             h("button", { onclick: () => (list.forEach((c) => picked.delete(c.id)), render()) }, "Select none"),
           ),
+          jobOpen ? jobPanel() : null,
           !linkedIn ? h("p", { class: "sub" }, "Your account isn't in this match, so every player is shown.") : null,
           plan.rounds.length ? [roundStrip(), roundView(r), editor()] : null,
           list.length
@@ -841,7 +906,12 @@ async function openPicker(file) {
         h(
           "div",
           { class: "dialog-foot" },
-          h("div", { class: "grow" }, picked.size ? `${plural(picked.size, "clip")}, about ${fmtLen(secs)} of video` : "Nothing selected"),
+          h(
+            "div",
+            { class: "grow" },
+            picked.size ? `${plural(picked.size, "clip")}, about ${fmtLen(secs)} of video` : "Nothing selected",
+            changedCount() ? ` · own recording settings (${plural(changedCount(), "change")})` : "",
+          ),
           h(
             "button",
             {
@@ -854,7 +924,8 @@ async function openPicker(file) {
                   .map((i) => ({ base: i.custom ? undefined : i.id, steamid: i.steamid, round: i.round, parts: i.parts, tags: i.custom ? i.tags : undefined }));
                 e.target.disabled = true;
                 try {
-                  await api("POST", "/api/record", { file, clipIds, edits });
+                  const changes = jobChanges();
+                  await api("POST", "/api/record", { file, clipIds, edits, record: Object.keys(changes).length ? changes : undefined });
                   closeModal();
                   await loadDemos();
                 } catch (err) {
@@ -896,6 +967,7 @@ function get(path) {
   return path.split(".").reduce((o, k) => o?.[k], draft);
 }
 function set(path, value) {
+  saving.error = null;
   const keys = path.split(".");
   const last = keys.pop();
   keys.reduce((o, k) => o[k], draft)[last] = value;
@@ -919,6 +991,9 @@ function keys(path) {
   return { obj: k.reduce((o, x) => o[x], draft), last };
 }
 
+/** Re-renders the open highlights picker (its recording panel lists encoders too). */
+let pickerRefresh = null;
+
 /** Encoders that work on this PC (null while checking). */
 let encoders;
 function loadEncoders() {
@@ -927,7 +1002,10 @@ function loadEncoders() {
   api("GET", "/api/encoders")
     .then((list) => (encoders = list))
     .catch(() => (encoders = [{ encoder: "cpu", codecs: ["h264", "hevc"], label: "CPU (x264 / x265)" }]))
-    .finally(() => state.view === "settings" && renderSettings());
+    .finally(() => {
+      if (state.view === "settings") renderSettings();
+      pickerRefresh?.();
+    });
 }
 
 function qualityLabel(q) {
@@ -937,133 +1015,6 @@ function qualityLabel(q) {
 const AUDIO_KBPS = [96, 128, 160, 192, 256, 320];
 const VIDEO_MBPS = [4, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100, 130, 160];
 const nearestIndex = (list, v) => list.reduce((best, x, i) => (Math.abs(x - v) < Math.abs(list[best] - v) ? i : best), 0);
-
-/** File size estimate for the settings being edited, fetched when they change. */
-let estimate = { key: null, value: null };
-function sizeEstimateRow() {
-  const r = draft.record;
-  const key = JSON.stringify([r.codec, r.encoder, r.rateMode, r.crf, r.videoKbps, r.audioKbps, r.customArgs, r.resolution, r.width, r.height, r.fps]);
-  if (estimate.key !== key) {
-    estimate = { key, value: estimate.value };
-    api("POST", "/api/estimate", { record: r })
-      .then((v) => {
-        if (estimate.key !== key) return;
-        estimate.value = v;
-        const el = document.getElementById("size-estimate");
-        if (el) el.replaceWith(sizeEstimateRow());
-      })
-      .catch(() => {});
-  }
-  const v = estimate.value;
-  const mb = (kbps, s) => {
-    const m = (kbps * s) / 8 / 1000;
-    return m >= 1000 ? `${(m / 1000).toFixed(1)} GB` : `${m < 10 ? m.toFixed(1) : Math.round(m)} MB`;
-  };
-  let body;
-  if (!v) body = h("span", { class: "note" }, "Estimating…");
-  else if (v.kbps == null) body = h("span", { class: "note" }, "No estimate for these custom options until a clip is recorded with them.");
-  else {
-    const clipLen = Math.round(v.avgSeconds ?? 15);
-    const basis =
-      v.basis === "exact"
-        ? "from the bitrate; actual size stays close to it"
-        : v.basis === "clips"
-          ? `from ${plural(v.clips, "of your clips", "of your clips")} with this encoder, scaled to these settings`
-          : "a rough guess from typical CS2 footage; it gets better once you've recorded a few clips";
-    body = [
-      h("b", {}, `≈ ${mb(v.kbps, 60)} per minute`),
-      h("span", {}, ` · ≈ ${mb(v.kbps, clipLen)} for a ${clipLen} s clip`),
-      h("span", { class: "note" }, ` (${v.width}×${v.height}, ${basis})`),
-    ];
-  }
-  return h("div", { class: "row", id: "size-estimate" }, h("label", { class: "l" }, "File size"), body);
-}
-
-function encodingRows() {
-  loadEncoders();
-  const r = draft.record;
-  const custom = !!r.customArgs.trim();
-  const usable = encoders?.length ? encoders : encoders ? [{ encoder: "cpu", codecs: ["h264", "hevc"], label: "CPU (x264 / x265)" }] : [{ encoder: r.encoder, codecs: [r.codec], label: "Checking…" }];
-  const current = usable.find((e) => e.encoder === r.encoder);
-  return [
-    h(
-      "div",
-      { class: "row" },
-      h("label", { class: "l" }, "Codec"),
-      h(
-        "select",
-        { disabled: custom, onchange: (e) => set("record.codec", e.target.value) },
-        [
-          ["h264", "H.264 (AVC): plays everywhere"],
-          ["hevc", "H.265 (HEVC): smaller files, same quality"],
-        ].map(([v, l]) => h("option", { value: v, selected: r.codec === v, disabled: current && !current.codecs.includes(v) }, l)),
-      ),
-    ),
-    r.codec === "hevc" && !custom ? h("div", { class: "row" }, h("span", { class: "note" }, "Some older players and editors can't open H.265; Windows may need the free HEVC extension.")) : null,
-    h(
-      "div",
-      { class: "row" },
-      h("label", { class: "l" }, "Encoder"),
-      h(
-        "select",
-        { disabled: custom || !encoders, onchange: (e) => set("record.encoder", e.target.value) },
-        usable.map((e) => h("option", { value: e.encoder, selected: r.encoder === e.encoder }, e.label)),
-        encoders && !current ? h("option", { value: r.encoder, selected: true, disabled: true }, `${r.encoder} (not available on this PC)`) : null,
-      ),
-      h("span", { class: "note" }, "a GPU encoder records much faster, especially H.265"),
-    ),
-    h(
-      "div",
-      { class: "row" },
-      h("label", { class: "l" }, "Size control"),
-      h(
-        "select",
-        { disabled: custom, onchange: (e) => set("record.rateMode", e.target.value) },
-        h("option", { value: "crf", selected: r.rateMode !== "bitrate" }, "Constant quality (CRF): size follows the action"),
-        h("option", { value: "bitrate", selected: r.rateMode === "bitrate" }, "Target bitrate: predictable size"),
-      ),
-    ),
-    r.rateMode === "bitrate"
-      ? h(
-          "div",
-          { class: "row quality" },
-          h("label", { class: "l" }, "Video bitrate"),
-          h("span", { class: "note" }, "Smaller files"),
-          h("input", { type: "range", min: 0, max: VIDEO_MBPS.length - 1, value: nearestIndex(VIDEO_MBPS, r.videoKbps / 1000), disabled: custom, oninput: (e) => {
-            r.videoKbps = VIDEO_MBPS[Number(e.target.value)] * 1000;
-            e.target.parentElement.querySelector(".qval").textContent = `${VIDEO_MBPS[Number(e.target.value)]} Mbps`;
-          }, onchange: () => renderSettings() }),
-          h("span", { class: "note" }, "Better quality"),
-          h("b", { class: "qval" }, `${r.videoKbps / 1000} Mbps`),
-        )
-      : h(
-          "div",
-          { class: "row quality" },
-          h("label", { class: "l" }, "Quality"),
-          h("span", { class: "note" }, "Smaller files"),
-          h("input", { type: "range", min: 14, max: 30, value: 44 - r.crf, disabled: custom, oninput: (e) => {
-            r.crf = 44 - Number(e.target.value);
-            e.target.parentElement.querySelector(".qval").textContent = `${qualityLabel(r.crf)} (${r.crf})`;
-          }, onchange: () => renderSettings() }),
-          h("span", { class: "note" }, "Better quality"),
-          h("b", { class: "qval" }, `${qualityLabel(r.crf)} (${r.crf})`),
-        ),
-    custom ? h("div", { class: "row" }, h("span", { class: "note" }, "Your custom ffmpeg options (Advanced) are used instead of these.")) : null,
-    h(
-      "div",
-      { class: "row quality" },
-      h("label", { class: "l" }, "Audio"),
-      h("span", { class: "note" }, "Smaller files"),
-      h("input", { type: "range", min: 0, max: AUDIO_KBPS.length - 1, value: Math.max(0, AUDIO_KBPS.indexOf(r.audioKbps ?? 192)), oninput: (e) => {
-        r.audioKbps = AUDIO_KBPS[Number(e.target.value)];
-        e.target.parentElement.querySelector(".qval").textContent = `${r.audioKbps} kbps`;
-      }, onchange: () => renderSettings() }),
-      h("span", { class: "note" }, "Better quality"),
-      h("b", { class: "qval" }, `${r.audioKbps ?? 192} kbps`),
-    ),
-    sizeEstimateRow(),
-  ];
-}
 
 /** Whether Advanced is open (null: open only if something is set there). */
 let advancedOpen = null;
@@ -1097,6 +1048,229 @@ function advancedSection() {
   );
 }
 
+/** Max clip size choices for "File size limit" (MB). */
+const SIZE_MB = [5, 8, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 500];
+
+/** Video bitrate that keeps a clip of `seconds` under `mb` with this audio (as src/encode.ts picks it). */
+function sizeVideoKbps(mb, seconds, audioKbps) {
+  return Math.max(300, Math.floor((mb * 8000 * 0.95) / Math.max(1, seconds) - audioKbps - 8));
+}
+
+/**
+ * Where recording controls read and write: the Settings page (the saved settings) or one recording
+ * job in the highlights picker (`base` = the saved settings it starts from, to show what's changed).
+ */
+function settingsCtx() {
+  return { r: draft.record, base: null, set: (k, v) => set(`record.${k}`, v), redraw: renderSettings, id: "settings" };
+}
+
+const getKey = (o, k) => k.split(".").reduce((x, p) => x?.[p], o);
+
+/** A settings row; in a job panel it's marked as changed or as the saved setting. */
+function recRow(ctx, keys, ...kids) {
+  let cls = "row";
+  if (kids[0] && typeof kids[0] === "object" && !(kids[0] instanceof Node) && !Array.isArray(kids[0])) cls += ` ${kids.shift().class}`;
+  if (ctx.base && keys.length) cls += keys.some((k) => JSON.stringify(getKey(ctx.r, k)) !== JSON.stringify(getKey(ctx.base, k))) ? " changed" : " same";
+  return h("div", { class: cls }, ...kids);
+}
+
+function recCheck(ctx, key, label) {
+  return h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!getKey(ctx.r, key), onchange: (e) => ctx.set(key, e.target.checked) }), label);
+}
+
+function recNum(ctx, key, min, max) {
+  return h("input", { type: "number", min, max, value: getKey(ctx.r, key), onchange: (e) => ctx.set(key, Math.min(max, Math.max(min, Number(e.target.value) || min))) });
+}
+
+/** File size estimate for the settings being edited, fetched when they change. */
+const estimates = {};
+function sizeEstimateRow(ctx) {
+  const r = ctx.r;
+  const id = `size-estimate-${ctx.id}`;
+  const mb = (kbps, s) => {
+    const m = (kbps * s) / 8 / 1000;
+    return m >= 1000 ? `${(m / 1000).toFixed(1)} GB` : `${m < 10 ? m.toFixed(1) : Math.round(m)} MB`;
+  };
+  if (r.rateMode === "size" && !r.customArgs.trim()) {
+    const a = r.audioKbps ?? 192;
+    const at = (s) => `${(sizeVideoKbps(r.maxClipMB, s, a) / 1000).toFixed(1)} Mbps video for a ${s} s clip`;
+    return h(
+      "div",
+      { class: "row", id },
+      h("label", { class: "l" }, "File size"),
+      h("b", {}, `at most ${r.maxClipMB} MB per clip`),
+      h("span", { class: "note" }, ` ${at(15)}, ${at(30)}, ${at(60)}`),
+    );
+  }
+  const key = JSON.stringify([r.codec, r.encoder, r.rateMode, r.crf, r.videoKbps, r.audioKbps, r.customArgs, r.resolution, r.width, r.height, r.fps]);
+  const est = (estimates[ctx.id] ??= { key: null, value: null });
+  if (est.key !== key) {
+    est.key = key;
+    api("POST", "/api/estimate", { record: r })
+      .then((v) => {
+        if (est.key !== key) return;
+        est.value = v;
+        const el = document.getElementById(id);
+        if (el) el.replaceWith(sizeEstimateRow(ctx));
+      })
+      .catch(() => {});
+  }
+  const v = est.value;
+  let body;
+  if (!v) body = h("span", { class: "note" }, "Estimating…");
+  else if (v.kbps == null) body = h("span", { class: "note" }, "No estimate for these custom options until a clip is recorded with them.");
+  else {
+    const clipLen = Math.round(v.avgSeconds ?? 15);
+    const basis =
+      v.basis === "exact"
+        ? "from the bitrate; actual size stays close to it"
+        : v.basis === "clips"
+          ? `from ${plural(v.clips, "of your clips", "of your clips")} with this encoder, scaled to these settings`
+          : "a rough guess from typical CS2 footage; it gets better once you've recorded a few clips";
+    body = [
+      h("b", {}, `≈ ${mb(v.kbps, 60)} per minute`),
+      h("span", {}, ` · ≈ ${mb(v.kbps, clipLen)} for a ${clipLen} s clip`),
+      h("span", { class: "note" }, ` (${v.width}×${v.height}, ${basis})`),
+    ];
+  }
+  return h("div", { class: "row", id }, h("label", { class: "l" }, "File size"), body);
+}
+
+function slider(ctx, keys, label, list, index, show, apply) {
+  return recRow(
+    ctx,
+    keys,
+    { class: "quality" },
+    h("label", { class: "l" }, label),
+    h("span", { class: "note" }, "Smaller files"),
+    h("input", {
+      type: "range",
+      min: 0,
+      max: list.length - 1,
+      value: index,
+      disabled: !!ctx.r.customArgs.trim() && keys[0] !== "audioKbps",
+      oninput: (e) => {
+        apply(list[Number(e.target.value)]);
+        e.target.parentElement.querySelector(".qval").textContent = show(list[Number(e.target.value)]);
+      },
+      onchange: () => ctx.redraw(),
+    }),
+    h("span", { class: "note" }, "Better quality"),
+    h("b", { class: "qval" }, show(list[index])),
+  );
+}
+
+/** Resolution, frame rate, encoding, audio and how CS2 runs: the Recording section, also used per job. */
+function recordRows(ctx) {
+  loadEncoders();
+  const r = ctx.r;
+  const custom = !!r.customArgs.trim();
+  const usable = encoders?.length ? encoders : encoders ? [{ encoder: "cpu", codecs: ["h264", "hevc"], label: "CPU (x264 / x265)" }] : [{ encoder: r.encoder, codecs: [r.codec], label: "Checking…" }];
+  const current = usable.find((e) => e.encoder === r.encoder);
+  const res = `${r.width}x${r.height}`;
+  const crfList = Array.from({ length: 17 }, (_, i) => 30 - i);
+  return [
+    recRow(
+      ctx,
+      ["resolution"],
+      h("label", { class: "l" }, "Resolution"),
+      h(
+        "select",
+        { onchange: (e) => ctx.set("resolution", e.target.value) },
+        h("option", { value: "game", selected: r.resolution === "game" }, "Same as my game (aspect ratio and stretch too)"),
+        h("option", { value: "fixed", selected: r.resolution === "fixed" }, "Fixed size"),
+      ),
+    ),
+    r.resolution === "fixed"
+      ? recRow(
+          ctx,
+          ["width", "height"],
+          h("label", { class: "l" }, "Size"),
+          h(
+            "select",
+            {
+              onchange: (e) => {
+                if (e.target.value === "custom") return;
+                const [w, hh] = e.target.value.split("x").map(Number);
+                r.width = w;
+                ctx.set("height", hh);
+              },
+            },
+            RES_PRESETS.map(([v, l]) => h("option", { value: v, selected: v === res }, l)),
+            h("option", { value: "custom", selected: !RES_PRESETS.some(([v]) => v === res) }, "Custom"),
+          ),
+          recNum(ctx, "width", 640, 7680),
+          "×",
+          recNum(ctx, "height", 480, 4320),
+        )
+      : null,
+    recRow(ctx, ["fps"], h("label", { class: "l" }, "Frame rate"), h("select", { onchange: (e) => ctx.set("fps", Number(e.target.value)) }, [30, 60, 120].map((f) => h("option", { value: f, selected: r.fps === f }, `${f} fps`)))),
+    recRow(
+      ctx,
+      ["codec"],
+      h("label", { class: "l" }, "Codec"),
+      h(
+        "select",
+        { disabled: custom, onchange: (e) => ctx.set("codec", e.target.value) },
+        [
+          ["h264", "H.264 (AVC): plays everywhere"],
+          ["hevc", "H.265 (HEVC): smaller files, same quality"],
+        ].map(([v, l]) => h("option", { value: v, selected: r.codec === v, disabled: current && !current.codecs.includes(v) }, l)),
+      ),
+    ),
+    r.codec === "hevc" && !custom && !ctx.base ? h("div", { class: "row" }, h("span", { class: "note" }, "Some older players and editors can't open H.265; Windows may need the free HEVC extension.")) : null,
+    recRow(
+      ctx,
+      ["encoder"],
+      h("label", { class: "l" }, "Encoder"),
+      h(
+        "select",
+        { disabled: custom || !encoders, onchange: (e) => ctx.set("encoder", e.target.value) },
+        usable.map((e) => h("option", { value: e.encoder, selected: r.encoder === e.encoder }, e.label)),
+        encoders && !current ? h("option", { value: r.encoder, selected: true, disabled: true }, `${r.encoder} (not available on this PC)`) : null,
+      ),
+      ctx.base ? null : h("span", { class: "note" }, "a GPU encoder records much faster, especially H.265"),
+    ),
+    recRow(
+      ctx,
+      ["rateMode"],
+      h("label", { class: "l" }, "Size control"),
+      h(
+        "select",
+        { disabled: custom, onchange: (e) => ctx.set("rateMode", e.target.value) },
+        h("option", { value: "crf", selected: r.rateMode !== "bitrate" && r.rateMode !== "size" }, "Constant quality (CRF): size follows the action"),
+        h("option", { value: "bitrate", selected: r.rateMode === "bitrate" }, "Target bitrate: predictable size per minute"),
+        h("option", { value: "size", selected: r.rateMode === "size" }, "File size limit: each clip stays under a size"),
+      ),
+    ),
+    r.rateMode === "bitrate"
+      ? slider(ctx, ["videoKbps"], "Video bitrate", VIDEO_MBPS, nearestIndex(VIDEO_MBPS, r.videoKbps / 1000), (m) => `${m} Mbps`, (m) => (r.videoKbps = m * 1000))
+      : r.rateMode === "size"
+        ? slider(ctx, ["maxClipMB"], "Max file size", SIZE_MB, nearestIndex(SIZE_MB, r.maxClipMB), (m) => `${m} MB`, (m) => (r.maxClipMB = m))
+        : slider(ctx, ["crf"], "Quality", crfList, Math.max(0, crfList.indexOf(r.crf)), (q) => `${qualityLabel(q)} (${q})`, (q) => (r.crf = q)),
+    r.rateMode === "size" && !custom && !ctx.base
+      ? h("div", { class: "row" }, h("span", { class: "note" }, "Each clip gets the video bitrate that fits its length into this size with the audio below; a clip that still comes out bigger is re-encoded to fit."))
+      : null,
+    custom ? h("div", { class: "row" }, h("span", { class: "note" }, "Your custom ffmpeg options (Advanced) are used instead of these.")) : null,
+    slider(ctx, ["audioKbps"], "Audio", AUDIO_KBPS, Math.max(0, AUDIO_KBPS.indexOf(r.audioKbps ?? 192)), (a) => `${a} kbps`, (a) => (r.audioKbps = a)),
+    recRow(ctx, ["musicKit"], recCheck(ctx, "musicKit", "Music kit audio"), h("span", { class: "note" }, r.musicKit ? "round start and end music and MVP anthems, as in the match" : "muted in clips")),
+    recRow(
+      ctx,
+      ["musicRoundWin"],
+      { class: "sub" },
+      recCheck(ctx, "musicRoundWin", "Round-winning kills: keep the music and let it play out"),
+      h("span", { class: "note" }, r.musicKit ? "a clip with the kill that wins the round runs on through the MVP anthem" : "music stays on for these clips only, and they run on through the MVP anthem"),
+    ),
+    recRow(
+      ctx,
+      ["hideGame"],
+      recCheck(ctx, "hideGame", "Hide CS2 while recording"),
+      h("span", { class: "note" }, "CS2 runs windowed off-screen and muted, so you can keep using the PC; clips still have sound"),
+    ),
+    sizeEstimateRow(ctx),
+  ];
+}
+
 const HUD_PARTS = [
   ["hud", "HUD", "scoreboard bar, health, armor, money, weapon list"],
   ["radar", "Radar", ""],
@@ -1117,28 +1291,33 @@ const HUD_PRESETS = {
   Clean: { playbackBar: false, hud: false, radar: false, killfeed: false, killfeedStays: false, killfeedOnlyPlayer: false, crosshair: false, weapon: true, teamNames: false, targetNames: false, xray: false, stats: false },
 };
 
-function hudSection() {
-  const hud = draft.record.hud;
+/** The "On screen in clips" presets and switches. */
+function hudRows(ctx) {
+  const hud = ctx.r.hud;
   const preset = Object.entries(HUD_PRESETS).find(([, p]) => HUD_PARTS.every(([k]) => p[k] === hud[k]))?.[0];
-  return h(
-    "div",
-    { class: "section" },
-    h("h3", {}, "On screen in clips"),
-    h("p", { class: "hint" }, "Which parts of CS2's screen show in recorded clips. Your own CS2 settings are put back after each recording."),
+  return [
     h(
       "div",
       { class: "row chips" },
-      Object.keys(HUD_PRESETS).map((name) =>
-        h("button", { class: "chip" + (preset === name ? " active" : ""), onclick: () => set("record.hud", { ...HUD_PRESETS[name] }) }, name),
-      ),
+      Object.keys(HUD_PRESETS).map((name) => h("button", { class: "chip" + (preset === name ? " active" : ""), onclick: () => ctx.set("hud", { ...HUD_PRESETS[name] }) }, name)),
     ),
     h(
       "div",
       { class: "hud-grid" },
       HUD_PARTS.map(([key, label, note, parent]) =>
-        parent && !hud[parent] ? null : h("div", { class: "row" + (parent ? " sub" : "") }, check(`record.hud.${key}`, label), note ? h("span", { class: "note" }, note) : null),
+        parent && !hud[parent] ? null : recRow(ctx, [`hud.${key}`], { class: parent ? "sub" : "" }, recCheck(ctx, `hud.${key}`, label), note && !ctx.base ? h("span", { class: "note" }, note) : null),
       ),
     ),
+  ];
+}
+
+function hudSection() {
+  return h(
+    "div",
+    { class: "section" },
+    h("h3", {}, "On screen in clips"),
+    h("p", { class: "hint" }, "Which parts of CS2's screen show in recorded clips. Your own CS2 settings are put back after each recording."),
+    hudRows(settingsCtx()),
   );
 }
 
@@ -1176,7 +1355,7 @@ function botSection() {
               "button",
               {
                 disabled: botFetch?.pending || JSON.stringify(draft.bot) !== JSON.stringify(state.settings.settings.bot),
-                title: "Save first",
+                title: "Waiting for the settings to save",
                 onclick: async () => {
                   botFetch = { pending: true };
                   renderSettings();
@@ -1236,7 +1415,7 @@ function renderSettings() {
   const eff = state.settings.effective;
   const checks = state.settings.checks;
   const dirty = JSON.stringify(draft) !== JSON.stringify(state.settings.settings);
-  const res = `${draft.record.width}x${draft.record.height}`;
+  if (dirty && !saving.error) scheduleSave();
   fill(view, 
     h("h2", {}, "Settings"),
     h("p", { class: "sub" }, "Saved to config.json in the app's settings folder."),
@@ -1315,42 +1494,7 @@ function renderSettings() {
         "div",
         { class: "section" },
         h("h3", {}, "Recording"),
-        h(
-          "div",
-          { class: "row" },
-          h("label", { class: "l" }, "Resolution"),
-          h(
-            "select",
-            { onchange: (e) => set("record.resolution", e.target.value) },
-            h("option", { value: "game", selected: draft.record.resolution === "game" }, "Same as my game (aspect ratio and stretch too)"),
-            h("option", { value: "fixed", selected: draft.record.resolution === "fixed" }, "Fixed size"),
-          ),
-        ),
-        draft.record.resolution === "fixed"
-          ? h(
-              "div",
-              { class: "row" },
-              h("label", { class: "l" }, "Size"),
-              h(
-                "select",
-                {
-                  onchange: (e) => {
-                    if (e.target.value === "custom") return;
-                    const [w, hh] = e.target.value.split("x").map(Number);
-                    draft.record.width = w;
-                    set("record.height", hh);
-                  },
-                },
-                RES_PRESETS.map(([v, l]) => h("option", { value: v, selected: v === res }, l)),
-                h("option", { value: "custom", selected: !RES_PRESETS.some(([v]) => v === res) }, "Custom"),
-              ),
-              num("record.width", 640, 7680),
-              "×",
-              num("record.height", 480, 4320),
-            )
-          : null,
-        h("div", { class: "row" }, h("label", { class: "l" }, "Frame rate"), h("select", { onchange: (e) => set("record.fps", Number(e.target.value)) }, [30, 60, 120].map((f) => h("option", { value: f, selected: draft.record.fps === f }, `${f} fps`)))),
-        encodingRows(),
+        recordRows(settingsCtx()),
 
       ),
       hudSection(),
@@ -1377,7 +1521,7 @@ function renderSettings() {
             "Change…",
           ),
           draft.record.outDir !== "clips" ? h("button", { onclick: () => set("record.outDir", "clips") }, "Use default") : null,
-          h("button", { onclick: () => api("POST", "/api/reveal", {}), disabled: draft.record.outDir !== state.settings.settings.record.outDir, title: "Save first to open a new folder" }, "Open"),
+          h("button", { onclick: () => api("POST", "/api/reveal", {}), disabled: draft.record.outDir !== state.settings.settings.record.outDir, title: "Waiting for the new folder to save" }, "Open"),
         ),
         h(
           "div",
@@ -1389,24 +1533,74 @@ function renderSettings() {
       h(
         "div",
         { class: "savebar" },
+        h("span", { id: "save-state", class: saving.error ? "bad" : "note" }, saveStateText(dirty)),
+        h("div", { class: "grow" }),
         h(
           "button",
           {
-            class: "primary",
-            disabled: !dirty,
-            onclick: async () => {
-              await api("PUT", "/api/settings", draft);
-              await loadSettings();
-              await loadDemos();
+            class: resetArmed ? "danger" : "",
+            title: "Every setting back to how Democlip comes; the match bot address and token are kept",
+            onclick: () => {
+              if (!resetArmed) {
+                resetArmed = true;
+                renderSettings();
+                setTimeout(() => ((resetArmed = false), state.view === "settings" && renderSettings()), 4000);
+                return;
+              }
+              resetArmed = false;
+              const keep = draft.bot;
+              draft = structuredClone(state.settings.defaults);
+              draft.bot = { ...draft.bot, enabled: keep.enabled, url: keep.url, token: keep.token };
+              renderSettings();
             },
           },
-          "Save",
+          resetArmed ? "Click again to reset everything" : "Reset to defaults",
         ),
-        h("button", { disabled: !dirty, onclick: () => ((draft = structuredClone(state.settings.settings)), renderSettings()) }, "Discard changes"),
-        dirty ? h("span", { class: "note" }, "Unsaved changes") : null,
       ),
     ),
   );
+}
+
+/** Settings save themselves shortly after each change. */
+const saving = { timer: null, busy: false, error: null, at: null };
+let resetArmed = false;
+
+function saveStateText(dirty) {
+  if (saving.error) return `Not saved: ${saving.error}`;
+  if (dirty || saving.busy) return "Saving…";
+  return saving.at ? "All changes saved" : "Changes save automatically";
+}
+
+function scheduleSave() {
+  clearTimeout(saving.timer);
+  saving.timer = setTimeout(saveNow, 400);
+}
+
+async function saveNow() {
+  if (saving.busy) return scheduleSave();
+  const sent = structuredClone(draft);
+  if (JSON.stringify(sent) === JSON.stringify(state.settings.settings)) return;
+  saving.busy = true;
+  try {
+    await api("PUT", "/api/settings", sent);
+    saving.error = null;
+    saving.at = Date.now();
+    const before = state.settings.effective;
+    const fresh = await api("GET", "/api/settings");
+    state.settings = { ...fresh, settings: sent };
+    // Folders or the clips folder changed: what's listed changes too.
+    if (JSON.stringify(before) !== JSON.stringify(fresh.effective)) loadDemos().catch(() => {});
+  } catch (e) {
+    saving.error = e.message;
+  } finally {
+    saving.busy = false;
+  }
+  const el = document.getElementById("save-state");
+  const dirty = JSON.stringify(draft) !== JSON.stringify(state.settings.settings);
+  // Re-render only when nothing is being typed in, so a field doesn't lose focus.
+  if (state.view === "settings" && !document.activeElement?.matches?.("input[type=text], input[type=number], textarea")) renderSettings();
+  else if (el) (el.textContent = saveStateText(dirty)), (el.className = saving.error ? "bad" : "note");
+  if (dirty && !saving.error) scheduleSave();
 }
 
 async function loadSettings() {

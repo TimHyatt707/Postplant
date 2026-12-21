@@ -28,9 +28,13 @@ The page only answers this PC. Closing the browser tab doesn't stop it; close it
   highlights for one player (you first; pick anyone else or **All players**) with a timeline:
   rounds along the top, and the chosen round with every kill and death on it. Click a kill or
   death to clip it, drag a clip to move it or its edges to trim it (or type the times), then
-  **Record selected**. **Auto-clip** records the best ones as the watcher would.
+  **Record selected**. **Recording settings** there changes resolution, encoding, size, music,
+  hiding CS2 or what's on screen for that job only: changed settings are highlighted, the rest
+  faded, and **Reset to saved settings** goes back. **Auto-clip** records the best ones as the
+  watcher would.
   **Open another demo…** works for a demo anywhere.
-- **Settings**: highlights, recording, what shows on screen, clips folder, match bot.
+- **Settings**: highlights, recording, what shows on screen, clips folder, match bot. Changes save
+  on their own; **Reset to defaults** (click twice) puts everything back except the match bot link.
 - **Watch** (top right): clip new demos as they show up. **Stop** ends the run after the current
   clip.
 
@@ -133,7 +137,16 @@ the stitch gap are recorded as separate parts and joined into one clip.
 - **Codec and encoder**: H.264 plays everywhere; H.265 gives smaller files at the same quality.
   CPU (x264/x265) or an AMD, NVIDIA or Intel GPU's encoder; only the ones that work on this PC are
   offered. **Size control**: constant quality (CRF, one quality scale for all encoders; size
-  follows the action) or a target bitrate (predictable size). Audio bitrate 96–320 kbps.
+  follows the action), a target bitrate (predictable size per minute) or a **file size limit**: each
+  clip gets the video bitrate that fits its length into the size (5–500 MB) with the chosen audio
+  bitrate, and a clip that still comes out over it is re-encoded to fit. Audio bitrate 96–320 kbps.
+- **Hide CS2 while recording**: CS2 starts in a borderless window that's kept off-screen and can't
+  take focus, and it's muted in the Windows volume mixer (HLAE records the game's own mix, so clips
+  keep their sound). The window and the mixer are put back before CS2 quits.
+- **Music kit audio**: on by default (round start and end music, MVP anthems, as in the match);
+  off mutes it (`snd_musicvolume 0` while recording, set back afterwards). **Round-winning kills:
+  keep the music and let it play out** makes a clip with the kill that wins the round run on to the
+  next round's start, music on, so the MVP anthem is heard, even with music kit audio off.
 - **File size estimate**: per minute and for a typical clip. Exact for a target bitrate; for CRF
   it's scaled from your own clips recorded with the same encoder (each clip's size and settings are
   kept in `clips.json`), or a rough guess from typical CS2 footage until there are some. HLAE
@@ -169,6 +182,7 @@ in the game end up.
 | `src/record.ts` | Starts or reuses CS2 through HLAE, plays the demo over the remote console, records each part and joins them with ffmpeg. |
 | `src/encode.ts` | ffmpeg options for each codec and encoder, and which encoders work on this PC. |
 | `src/hlae.ts` | Installs and updates HLAE and ffmpeg from their GitHub releases, checking each download's SHA-256. |
+| `src/hide.ts` | Hiding CS2 while it records: off-screen window, no focus, muted in the Windows mixer. |
 | `src/update.ts` | Updates Democlip itself from its GitHub releases (installer or portable zip). |
 | `src/netcon.ts`, `src/console.ts` | CS2's remote console (`-netconport`). |
 | `src/engine.ts` | The watcher and job queue: folders, watch state, clip library. |

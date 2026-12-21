@@ -29,6 +29,8 @@ export interface Clip {
   parts: ClipPart[];
   /** Ticks of the moments the clip is about (kills, clutch start, defuse). */
   keyTicks: number[];
+  /** Has the player's kill that won the round (round-win music plays after it). */
+  roundWin?: boolean;
 }
 
 interface Moment {
@@ -164,6 +166,18 @@ export function buildParts(ticks: number[], r: Round, tickRate: number, cfg: Con
   return joined;
 }
 
+/** The kill that ended the round by wiping out the other team, if the round ended that way. */
+export function roundWinningKill(r: Round, tickRate: number): Round["kills"][number] | null {
+  if (r.endTick <= 0 || !r.winner) return null;
+  const last = r.kills.filter((k) => k.tick <= r.endTick).at(-1);
+  // The round ends on the tick of the last death (allow a moment); a later defuse or timeout ends it otherwise.
+  if (!last || !last.attacker || last.attackerTeam !== r.winner || last.victimTeam === r.winner || r.endTick - last.tick > 2 * tickRate) return null;
+  return last;
+}
+
+/** Seconds kept after a round-winning kill so the MVP anthem plays out (up to the next round). */
+const PLAY_OUT_SEC = 10;
+
 export function findClips(match: Match, cfg: Config): Clip[] {
   const linked = match.players.some((pl) => pl.steamid === cfg.linkedSteamId);
   const subjects = cfg.clipOthers || !linked ? match.players : match.players.filter((pl) => pl.steamid === cfg.linkedSteamId);
@@ -174,6 +188,13 @@ export function findClips(match: Match, cfg: Config): Clip[] {
         const kinds = [...new Set(group.map((m) => m.kind))];
         const tags = [...new Set(group.flatMap((m) => m.tags))];
         const ticks = group.flatMap((m) => m.ticks).sort((a, b) => a - b);
+        const win = roundWinningKill(r, match.tickRate);
+        const roundWin = !!win && win.attacker === pl.steamid && ticks.includes(win.tick);
+        const parts = buildParts(ticks, r, match.tickRate, cfg);
+        if (roundWin && cfg.record.musicRoundWin) {
+          const last = parts.at(-1)!;
+          last.endTick = Math.max(last.endTick, Math.min(r.lastTick, r.endTick + PLAY_OUT_SEC * match.tickRate));
+        }
         clips.push({
           id: `r${r.number}-${pl.steamid}-${kinds.join("+")}-${ticks[0]}`,
           steamid: pl.steamid,
@@ -185,8 +206,9 @@ export function findClips(match: Match, cfg: Config): Clip[] {
           tags,
           title: `R${r.number} ${pl.name} ${tags.join(", ")}`,
           score: group.reduce((s, m) => s + m.score, 0),
-          parts: buildParts(ticks, r, match.tickRate, cfg),
+          parts,
           keyTicks: ticks,
+          roundWin,
         });
       }
     }
@@ -247,5 +269,10 @@ export function editedClip(match: Match, cfg: Config, e: ClipEdit, base?: Clip):
     score: base?.score ?? 0,
     parts,
     keyTicks: base?.keyTicks ?? [],
+    // A hand-made clip counts when it shows the player's round-winning kill.
+    roundWin: base?.roundWin ?? (() => {
+      const win = roundWinningKill(r, match.tickRate);
+      return !!win && win.attacker === pl.steamid && parts.some((p) => p.startTick <= win.tick && win.tick <= p.endTick);
+    })(),
   };
 }
