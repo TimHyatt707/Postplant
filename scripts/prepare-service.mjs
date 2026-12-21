@@ -64,7 +64,7 @@ if (!fs.existsSync(path.join(bot, "package.json"))) {
 }
 const botOut = path.join(out, "match-bot");
 fs.mkdirSync(botOut, { recursive: true });
-for (const name of ["package.json", "package-lock.json", "README.md"]) fs.copyFileSync(path.join(bot, name), path.join(botOut, name));
+for (const name of ["package.json", "package-lock.json", "README.md", "LICENSE"]) fs.copyFileSync(path.join(bot, name), path.join(botOut, name));
 fs.cpSync(path.join(bot, "src"), path.join(botOut, "src"), { recursive: true });
 const npm = (args) => execFileSync(`npm ${args}`, { cwd: botOut, stdio: "inherit", shell: true });
 npm("ci --omit=dev --ignore-scripts --no-fund --no-audit");
