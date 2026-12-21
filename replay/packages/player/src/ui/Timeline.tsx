@@ -15,9 +15,11 @@ interface Props {
   onChange: () => void;
   /** Extra buttons shown in the control row. */
   children?: ReactNode;
+  /** Stretches to highlight on the track, e.g. clips marked for recording. */
+  ranges?: { startTick: number; endTick: number; team?: number; marking?: boolean }[];
 }
 
-export function Timeline({ replay, clock, state, playing, speed, onChange, children }: Props) {
+export function Timeline({ replay, clock, state, playing, speed, onChange, children, ranges = [] }: Props) {
   const r = state.round;
   const span = Math.max(1, r.lastTick - r.startTick);
   const frac = (t: number) => Math.max(0, Math.min(1, (t - r.startTick) / span));
@@ -92,6 +94,15 @@ export function Timeline({ replay, clock, state, playing, speed, onChange, child
         }}
       >
         <div className="cs2v-track-freeze" style={{ width: pct(r.freezeEndTick) }} />
+        {ranges
+          .filter((x) => x.endTick > r.startTick && x.startTick < r.lastTick)
+          .map((x, i) => (
+            <div
+              key={`range-${i}`}
+              className={`cs2v-track-range${x.marking ? " marking" : x.team === TEAM_CT ? " ct" : " t"}`}
+              style={{ left: pct(x.startTick), width: `${(frac(x.endTick) - frac(x.startTick)) * 100}%` }}
+            />
+          ))}
         <div className="cs2v-track-fill" style={{ width: pct(state.tick) }} />
         {r.events.map((e, i) =>
           e.type === "kill" ? (

@@ -1,0 +1,40 @@
+import type { Replay } from "@cs2v/replay-format";
+
+/** A stretch of the replay to record from one player's point of view. */
+export interface ReplayClip {
+  id: number;
+  steamid: string;
+  /** Index into replay.players, for the name and side. */
+  player: number;
+  /** The player's side in this round, for colouring. */
+  team: number;
+  round: number;
+  startTick: number;
+  endTick: number;
+}
+
+/** Postplant records at most this much per clip. */
+export const MAX_CLIP_SECONDS = 180;
+
+/**
+ * The clip between two marks, kept inside the round the first mark is in: at least a second long and
+ * at most MAX_CLIP_SECONDS. The marks can be in either order. Null when the mark isn't in any round.
+ */
+export function clipBetween(replay: Replay, markTick: number, otherTick: number): { round: number; startTick: number; endTick: number } | null {
+  const rate = replay.meta.tickRate;
+  const round = replay.rounds.find((r) => markTick >= r.startTick && markTick <= r.lastTick);
+  if (!round || round.lastTick - round.startTick < rate) return null;
+  const clamp = (t: number) => Math.round(Math.min(round.lastTick, Math.max(round.startTick, t)));
+  let startTick = clamp(Math.min(markTick, otherTick));
+  let endTick = clamp(Math.max(markTick, otherTick));
+  if (endTick - startTick > MAX_CLIP_SECONDS * rate) {
+    // Keep the end that was marked first.
+    if (otherTick >= markTick) endTick = startTick + MAX_CLIP_SECONDS * rate;
+    else startTick = endTick - MAX_CLIP_SECONDS * rate;
+  }
+  if (endTick - startTick < rate) {
+    endTick = Math.min(round.lastTick, startTick + rate);
+    startTick = endTick - rate;
+  }
+  return { round: round.number, startTick, endTick };
+}

@@ -310,11 +310,11 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !replayDialog.open && !modal.classList.contains("hidden")) closeModal();
 });
 
-function openReplay(file, { tick, steamid = state.settings?.effective.linkedSteamId, onClip } = {}) {
+function openReplay(file, { tick, steamid = state.settings?.effective.linkedSteamId, onClip, onClips } = {}) {
   if (replayDialog.open) return;
   const name = file.split(/[\\/]/).pop();
   const frame = h("iframe", { title: "2D replay", src: "/replay/index.html" });
-  const close = h("button", { autofocus: true, onclick: () => replayDialog.close() }, onClip ? "Back to highlights" : "Back to demos");
+  const close = h("button", { autofocus: true, onclick: () => replayDialog.close() }, onClip || onClips ? "Back to highlights" : "Back to demos");
   fill(replayDialog, h("div", { class: "dialog-head" }, h("h3", { id: "replay-title" }, "2D Replay"), close), frame);
 
   const receive = (event) => {
@@ -329,6 +329,17 @@ function openReplay(file, { tick, steamid = state.settings?.effective.linkedStea
       if (onClip) onClip(moment);
       else void openPicker(file, moment);
     }
+    if (event.data?.kind === "postplant:clips" && Array.isArray(event.data.clips)) {
+      const clips = event.data.clips.filter((c) => typeof c?.steamid === "string" && Number.isSafeInteger(c.startTick) && Number.isSafeInteger(c.endTick));
+      if (!clips.length) return;
+      if (event.data.action === "record") {
+        void openReplayRecord(file, clips, () => replayDialog.close());
+        return;
+      }
+      replayDialog.close();
+      if (onClips) onClips(clips);
+      else void openPicker(file, { clips });
+    }
   };
   window.addEventListener("message", receive);
   replayDialog.addEventListener("close", () => {
@@ -336,6 +347,122 @@ function openReplay(file, { tick, steamid = state.settings?.effective.linkedStea
     if (replayDialog.contains(frame)) replayDialog.replaceChildren();
   }, { once: true });
   replayDialog.showModal();
+}
+
+/**
+ * Records clips marked on the 2D replay, with recording settings for this job only. Opens over the
+ * replay; "Back to replay" keeps the marked clips there. `done` closes the replay once they're queued.
+ */
+async function openReplayRecord(file, clips, done) {
+  const dlg = h("dialog", { class: "job-dialog", "aria-labelledby": "job-dialog-title" });
+  document.body.append(dlg);
+  const back = () => dlg.close();
+  dlg.addEventListener("close", () => {
+    if (pickerRefresh === rerender) pickerRefresh = null;
+    dlg.remove();
+  }, { once: true });
+  const head = (...extra) => h("div", { class: "dialog-head" }, h("h3", { id: "job-dialog-title" }, `Record ${plural(clips.length, "clip")}`), ...extra, h("button", { onclick: back }, "Back to replay"));
+  fill(dlg, h("div", { class: "dialog" }, head(), h("div", { class: "dialog-body", role: "status" }, "Reading the demo…")));
+  dlg.showModal();
+
+  let plan;
+  try {
+    loadEncoders();
+    if (!state.settings) await loadSettings();
+    plan = await api("POST", "/api/plan", { file });
+  } catch (e) {
+    if (dlg.open) fill(dlg, h("div", { class: "dialog" }, head(), h("div", { class: "dialog-body", role: "alert" }, e.message)));
+    return;
+  }
+  if (!dlg.open) return;
+  const tr = plan.tickRate || 64;
+  const nameOf = new Map(plan.players.map((p) => [p.steamid, p.name]));
+  // The replay parser can leave out warm-up and restarted rounds, so find each clip's round by tick.
+  const rows = clips.map((c) => {
+    const round = plan.rounds.find((r) => c.startTick >= r.startTick && c.startTick <= r.lastTick);
+    const ok = !!round && nameOf.has(c.steamid) && !!round.teams[c.steamid];
+    return { ...c, round, ok };
+  });
+  const usable = rows.filter((r) => r.ok);
+  const secs = usable.reduce((t, r) => t + (r.endTick - r.startTick) / tr, 0);
+  let error = "";
+  let busy = false;
+
+  function rerender() {
+    if (!dlg.open) return;
+    const scroll = dlg.querySelector(".dialog-body")?.scrollTop ?? 0;
+    const n = jobRec.count();
+    fill(
+      dlg,
+      h(
+        "div",
+        { class: "dialog" },
+        head(),
+        h(
+          "div",
+          { class: "dialog-body" },
+          h("p", { class: "sub" }, "These clips are recorded exactly as marked on the replay, from each player's point of view. The settings below apply to this recording only; your saved settings stay as they are."),
+          h(
+            "div",
+            { class: "pick-list" },
+            rows.map((r) =>
+              h(
+                "div",
+                { class: `pick ${r.ok ? "" : "done"}` },
+                h("span", { class: "meta" }, r.round ? `Round ${r.round.number}` : "—"),
+                h("div", {}, h("div", { class: "who" }, nameOf.get(r.steamid) ?? "?", r.steamid === plan.linkedSteamId ? " (you)" : "")),
+                h("span", { class: "meta" }, r.ok ? "" : "no recordable POV, left out"),
+                h("span", { class: "meta" }, fmtLen((r.endTick - r.startTick) / tr)),
+              ),
+            ),
+          ),
+          jobRec.panel("Clip settings for this recording"),
+        ),
+        h(
+          "div",
+          { class: "dialog-foot" },
+          h(
+            "div",
+            { class: `grow${error ? " bad" : ""}` },
+            error || `${plural(usable.length, "clip")}, about ${fmtLen(secs)} of video${n ? ` · ${plural(n, "setting")} changed for this recording` : ""}`,
+          ),
+          h("button", { onclick: back }, "Back to replay"),
+          h(
+            "button",
+            {
+              class: "primary",
+              disabled: busy || !usable.length,
+              onclick: async () => {
+                busy = true;
+                error = "";
+                rerender();
+                const edits = usable.map((r) => ({ steamid: r.steamid, round: r.round.number, parts: [{ startTick: r.startTick, endTick: r.endTick }], tags: [] }));
+                const changes = jobRec.changes();
+                try {
+                  await api("POST", "/api/record", { file, clipIds: [], edits, record: Object.keys(changes).length ? changes : undefined });
+                } catch (e) {
+                  busy = false;
+                  error = `Couldn't queue the clips: ${e.message}`;
+                  rerender();
+                  return;
+                }
+                dlg.close();
+                done();
+                toast(`Queued ${plural(usable.length, "clip")} from the replay`);
+                await loadDemos();
+              },
+            },
+            busy ? "Queuing…" : `Record ${plural(usable.length, "clip")}`,
+          ),
+        ),
+      ),
+    );
+    const body = dlg.querySelector(".dialog-body");
+    if (body) body.scrollTop = scroll;
+  }
+  const jobRec = jobRecording(state.settings.settings.record, rerender);
+  pickerRefresh = rerender;
+  rerender();
 }
 
 // ---------- clips view ----------
@@ -578,59 +705,10 @@ async function openPicker(file, replayMoment) {
   // This job's recording settings: a copy of the saved ones that can be changed for this job only.
   if (!state.settings) await loadSettings();
   if (!modal.contains(loading)) return;
-  const baseRecord = state.settings.settings.record;
-  let job = structuredClone(baseRecord);
+  const jobRec = jobRecording(state.settings.settings.record, () => render());
   let jobOpen = false;
-  const setKey = (o, k, v) => {
-    const ks = k.split(".");
-    const last = ks.pop();
-    ks.reduce((x, p) => x[p], o)[last] = v;
-  };
   pickerRefresh = () => !modal.classList.contains("hidden") && modal.querySelector(".job-rec") && render();
-  const jobCtx = { r: job, base: baseRecord, set: (k, v) => (setKey(job, k, v), render()), redraw: () => render(), id: "job" };
-  /** What this job changes, as the server takes it. */
-  const jobChanges = () => {
-    const out = {};
-    for (const k of ["resolution", "width", "height", "fps", "codec", "encoder", "rateMode", "crf", "videoKbps", "maxClipMB", "audioKbps", "musicKit", "musicRoundWin", "hideGame"])
-      if (JSON.stringify(job[k]) !== JSON.stringify(baseRecord[k])) out[k] = job[k];
-    const hud = {};
-    for (const k of Object.keys(baseRecord.hud)) if (job.hud[k] !== baseRecord.hud[k]) hud[k] = job.hud[k];
-    if (Object.keys(hud).length) out.hud = hud;
-    return out;
-  };
-  const changedCount = () => {
-    const c = jobChanges();
-    return Object.keys(c).filter((k) => k !== "hud").length + Object.keys(c.hud ?? {}).length;
-  };
-  const jobPanel = () => {
-    const n = changedCount();
-    return h(
-      "div",
-      { class: "job-rec" },
-      h(
-        "div",
-        { class: "job-head" },
-        h("strong", {}, "Recording settings for this job"),
-        h("span", { class: "note" }, n ? `${plural(n, "setting")} changed from your saved settings; the rest are shown faded` : "Same as your saved settings (Settings → Recording). Changes here are for this job only."),
-        h("div", { class: "grow" }),
-        h(
-          "button",
-          {
-            disabled: !n,
-            onclick: () => {
-              job = structuredClone(baseRecord);
-              jobCtx.r = job;
-              render();
-            },
-          },
-          "Reset to saved settings",
-        ),
-      ),
-      recordRows(jobCtx),
-      h("div", { class: "job-sub" }, "On screen in clips"),
-      hudRows(jobCtx),
-    );
-  };
+  const { changes: jobChanges, count: changedCount, panel: jobPanel } = jobRec;
   const nameOf = new Map(plan.players.map((p) => [p.steamid, p.name]));
   const linkedIn = plan.players.some((p) => p.steamid === plan.linkedSteamId);
   const recordedIds = new Set(plan.recordedIds ?? plan.clips.filter((c) => c.recorded).map((c) => c.id));
@@ -672,6 +750,33 @@ async function openPicker(file, replayMoment) {
     focus = round.number;
     who = steamid;
     addAround(round, steamid, tick, []);
+  };
+
+  /** Clips marked on the 2D replay's timeline, kept exactly as marked. */
+  const addReplayClips = (clips) => {
+    const skipped = [];
+    let last = null;
+    for (const c of clips) {
+      const round = plan.rounds.find((r) => c.startTick >= r.startTick && c.startTick <= r.lastTick);
+      if (!round || !nameOf.has(c.steamid) || !round.teams[c.steamid]) {
+        skipped.push(c);
+        continue;
+      }
+      const startTick = clamp(c.startTick, round.startTick, round.lastTick - tr);
+      const endTick = clamp(c.endTick, startTick + tr, round.lastTick);
+      const id = `custom-${nextCustom++}`;
+      items.set(id, { id, steamid: c.steamid, player: nameOf.get(c.steamid) ?? "?", linked: c.steamid === plan.linkedSteamId, round: round.number, kinds: ["custom"], tags: [], parts: [{ startTick, endTick }], custom: true, edited: true });
+      picked.add(id);
+      last = items.get(id);
+    }
+    replayNote = skipped.length ? `${plural(skipped.length, "clip")} from the replay had no recordable POV and ${skipped.length === 1 ? "was" : "were"} left out.` : "";
+    if (last) {
+      selected = last.id;
+      focus = last.round;
+      if (who !== "all" && clips.some((c) => c.steamid !== who)) who = "all";
+      else if (who !== "all") who = last.steamid;
+    }
+    render();
   };
 
   const markEdited = (it) => {
@@ -917,7 +1022,7 @@ async function openPicker(file, replayMoment) {
           h("h3", {}, mapName(plan.map), " ", h("span", { class: "name" }, name)),
           h("button", { onclick: () => {
             const clip = items.get(selected);
-            openReplay(file, { tick: clip?.parts[0]?.startTick ?? r?.freezeEndTick, steamid: clip?.steamid ?? (who === "all" ? undefined : who), onClip: addReplayMoment });
+            openReplay(file, { tick: clip?.parts[0]?.startTick ?? r?.freezeEndTick, steamid: clip?.steamid ?? (who === "all" ? undefined : who), onClip: addReplayMoment, onClips: addReplayClips });
           } }, "2D Replay"),
           h("button", { onclick: closeModal }, "Close"),
         ),
@@ -1010,8 +1115,67 @@ async function openPicker(file, replayMoment) {
     const body = modal.querySelector(".dialog-body");
     if (body) body.scrollTop = scroll;
   };
-  if (replayMoment) addReplayMoment(replayMoment);
+  if (replayMoment?.clips) addReplayClips(replayMoment.clips);
+  else if (replayMoment) addReplayMoment(replayMoment);
   else render();
+}
+
+/**
+ * Recording settings for one job: a copy of the saved ones (`baseRecord`) that can be changed for
+ * that job only. `rerender` redraws whatever shows the panel.
+ */
+function jobRecording(baseRecord, rerender) {
+  let job = structuredClone(baseRecord);
+  const setKey = (o, k, v) => {
+    const ks = k.split(".");
+    const last = ks.pop();
+    ks.reduce((x, p) => x[p], o)[last] = v;
+  };
+  const jobCtx = { r: job, base: baseRecord, set: (k, v) => (setKey(job, k, v), rerender()), redraw: () => rerender(), id: "job" };
+  /** What this job changes, as the server takes it. */
+  const changes = () => {
+    const out = {};
+    for (const k of ["resolution", "width", "height", "fps", "codec", "encoder", "rateMode", "crf", "videoKbps", "maxClipMB", "audioKbps", "musicKit", "musicRoundWin", "hideGame"])
+      if (JSON.stringify(job[k]) !== JSON.stringify(baseRecord[k])) out[k] = job[k];
+    const hud = {};
+    for (const k of Object.keys(baseRecord.hud)) if (job.hud[k] !== baseRecord.hud[k]) hud[k] = job.hud[k];
+    if (Object.keys(hud).length) out.hud = hud;
+    return out;
+  };
+  const count = () => {
+    const c = changes();
+    return Object.keys(c).filter((k) => k !== "hud").length + Object.keys(c.hud ?? {}).length;
+  };
+  const panel = (title = "Recording settings for this job") => {
+    const n = count();
+    return h(
+      "div",
+      { class: "job-rec" },
+      h(
+        "div",
+        { class: "job-head" },
+        h("strong", {}, title),
+        h("span", { class: "note" }, n ? `${plural(n, "setting")} changed from your saved settings; the rest are shown faded` : "Same as your saved settings (Settings → Recording). Changes here are for this job only."),
+        h("div", { class: "grow" }),
+        h(
+          "button",
+          {
+            disabled: !n,
+            onclick: () => {
+              job = structuredClone(baseRecord);
+              jobCtx.r = job;
+              rerender();
+            },
+          },
+          "Reset to saved settings",
+        ),
+      ),
+      recordRows(jobCtx),
+      h("div", { class: "job-sub" }, "On screen in clips"),
+      hudRows(jobCtx),
+    );
+  };
+  return { changes, count, panel };
 }
 
 // ---------- settings view ----------

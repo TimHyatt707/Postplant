@@ -59,6 +59,12 @@ async function openDemo({ file, name, tick, steamid }: OpenDemo) {
         initialTick={tick}
         initialSteamId={steamid}
         onClipMoment={(tick, steamid) => parent.postMessage({ kind: "postplant:clip-moment", tick, steamid }, origin)}
+        onClips={(clips, action) =>
+          parent.postMessage(
+            { kind: "postplant:clips", action, clips: clips.map(({ steamid, startTick, endTick }) => ({ steamid, startTick, endTick })) },
+            origin,
+          )
+        }
       />
     );
   } catch (error) {
