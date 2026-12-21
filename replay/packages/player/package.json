@@ -1,0 +1,27 @@
+{
+  "name": "@cs2v/player",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@cs2v/map-data": "workspace:*",
+    "@cs2v/replay-format": "workspace:*",
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource/barlow-condensed": "^5.3.0",
+    "pixi.js": "^8.23.0"
+  },
+  "peerDependencies": {
+    "react": "^19"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "react": "^19.3.1",
+    "vite": "^8.4.0"
+  }
+}

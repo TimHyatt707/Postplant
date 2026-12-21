@@ -1,11 +1,11 @@
 {
-  "name": "cs2-democlip-desktop",
+  "name": "postplant-desktop",
   "version": "0.10.0",
   "private": true,
   "type": "module",
   "scripts": {
     "tauri": "tauri",
-    "prepare-service": "node ../scripts/prepare-service.mjs",
+    "prepare-service": "pnpm -w build:replay && node ../scripts/prepare-service.mjs",
     "dev": "pnpm prepare-service && tauri dev",
     "build": "pnpm prepare-service && tauri build && node ../scripts/make-portable.mjs"
   },

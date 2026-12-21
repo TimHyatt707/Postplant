@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>CS2 Democlip</title>
+    <title>Postplant</title>
     <link rel="icon" href="icon.svg" />
     <link rel="stylesheet" href="/fonts/inter/index.css" />
     <link rel="stylesheet" href="/fonts/barlow/700.css" />
@@ -12,10 +12,10 @@
   <body>
     <div class="bg" aria-hidden="true"><div class="bg-grid"></div><div class="bg-glow t"></div><div class="bg-glow ct"></div></div>
     <header class="top">
-      <div class="brand"><img src="icon.svg" alt="" /> CS2 <span>Democlip</span></div>
+      <div class="brand"><img src="icon.svg" alt="" /> <span>Postplant</span></div>
       <nav>
-        <button data-view="clips" class="active">Clips</button>
-        <button data-view="demos">Demos</button>
+        <button data-view="demos" class="active">Demos</button>
+        <button data-view="clips">Clips</button>
         <button data-view="settings">Settings</button>
       </nav>
       <div class="status" id="status"></div>
@@ -27,6 +27,7 @@
       <pre id="logLines"></pre>
     </footer>
     <div id="modal" class="modal hidden"></div>
+    <dialog id="replay" class="replay-dialog" aria-labelledby="replay-title"></dialog>
     <script type="module" src="app.js"></script>
   </body>
 </html>

@@ -1,9 +1,9 @@
-# CS2 Democlip
+# Postplant
 
-Turn CS2 demos into highlight clips. A companion app to the CS2 2D Replay Viewer: it watches the
-same demo folders, finds the highlights in each new demo (multi-kills, clutches, special kills) and
-records them as real in-game video from the player's own view, with sound, through CS2 and
-[HLAE](https://github.com/advancedfx/advancedfx). Windows only, because HLAE is.
+Review CS2 demos on a top-down map and turn the moments you find into in-game video clips. Postplant
+combines the clip recorder from [CS2 Democlip](https://github.com/noman1000/CS2-Democlip) with the
+[CS2 2D Replay Viewer](https://github.com/TimHyatt707/cs2-2d-viewer) in a single Windows app and local
+browser interface. Demos are read from your PC and the 2D viewer parses them in a Web Worker.
 
 There's a **Windows app** (`desktop/`) with its own window and tray icon that watches your folders
 in the background, and the same page runs from source in your browser. Clips are made for the
@@ -11,19 +11,25 @@ linked account (the one last logged in to Steam on this PC), and optionally for 
 
 ## Run it
 
-Needs CS2, Steam, and Node 22.18+ with pnpm. HLAE and ffmpeg are installed by Democlip itself
-(see [HLAE](#hlae)).
+Needs Node 22.18+ and pnpm 10.26+. Recording also needs CS2 and Steam. Postplant can install
+[HLAE and ffmpeg](#hlae) for recording.
 
 ```sh
 pnpm install
-pnpm start        # http://127.0.0.1:8740 (or double-click start.cmd)
+pnpm start        # http://127.0.0.1:8741 (or double-click start.cmd)
 pnpm typecheck
+pnpm test
 ```
 
 The page only answers this PC. Closing the browser tab doesn't stop it; close its console window.
 
 - **Clips**: everything recorded, by match and player; filter by kind or to your own clips, show
   a clip in its folder or delete it.
+- **2D Replay**: open it from a demo in **Demos** to review player movement, utility, kills,
+  economy, and duels. Select a player on the map and click **Clip this moment** to draft a POV
+  clip at the current tick. Adjust its timing in **Highlights**, then click **Record selected**
+  to record. Open **2D Replay** from **Highlights** to start at the selected clip or round and
+  return to the same editing session.
 - **Demos**: the demos in your folders with map and status. **Highlights…** opens a demo's
   highlights for one player (you first; pick anyone else or **All players**) with a timeline:
   rounds along the top, and the chosen round with every kill and death on it. Click a kill or
@@ -49,11 +55,11 @@ pnpm con "<command>"          # send a console command to a running CS2 (debuggi
 
 ## Windows app
 
-Each release has two downloads:
+Windows releases use these filenames.
 
-- **`CS2 Democlip_<version>_x64-setup.exe`**: installs for your user (no admin), with a Start menu
+- **`Postplant_<version>_x64-setup.exe`**: installs for your user (no admin), with a Start menu
   entry and an uninstaller.
-- **`CS2 Democlip_<version>_x64-portable.zip`**: unzip anywhere and run `CS2 Democlip.exe`.
+- **`Postplant_<version>_x64-portable.zip`**: unzip anywhere and run `Postplant.exe`.
   Settings, watch state, cache, HLAE and ffmpeg stay in that folder (`data\`, `tools\`);
   `portable.txt` is what makes it portable.
 
@@ -61,26 +67,28 @@ Both need WebView2, which Windows 10 and 11 already have. The app is a
 [Tauri 2](https://v2.tauri.app) shell around the same page and ships its own Node, so nothing else
 needs installing besides CS2. Closing the window keeps it in the tray, watching; **Quit** in the
 tray menu stops it. To make the close button quit instead, untick **Settings → App → Closing the
-window keeps Democlip running in the tray**.
+window keeps Postplant running in the tray**.
 
 Build it yourself (needs Rust, the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 and Node 22.18+; `node.exe` is copied from the Node doing the build):
 
 ```sh
-cd desktop
 pnpm install
-pnpm build        # bundle/nsis (installer) and bundle/portable (zip) in desktop/src-tauri/target/release
+pnpm --filter postplant-desktop build
 ```
 
-The installed app keeps its settings, watch state and parse cache in
-`%APPDATA%\com.cs2tools.democlip` (with the service's `service.log`), HLAE and ffmpeg in
-`%LOCALAPPDATA%\com.cs2tools.democlip\tools`, and its clips in
-`Videos\CS2 Democlip` unless you pick another folder. Run from source, all of that stays in the
-project folder. If the clipper is already running from source, the app shows that one instead of
-starting its own. Settings from CS2 Autoclip (this app's name before 0.5.0) are carried over.
+The build writes the installer and portable ZIP under `desktop/src-tauri/target/release/bundle`.
 
-**Updates**: the app checks GitHub for a new release once a day and shows a banner when one is
-out; **Update now** (or **Settings → App**) downloads it, checks its SHA-256, closes Democlip,
+The installed app keeps its settings, watch state and parse cache in
+`%APPDATA%\com.cs2tools.postplant` (with the service's `service.log`), HLAE and ffmpeg in
+`%LOCALAPPDATA%\com.cs2tools.postplant\tools`, and its clips in
+`Videos\Postplant` unless you pick another folder. When run from source, data is stored in the
+project folder. The desktop app reuses an already running Postplant service. On first start
+the installed app copies settings, watch state, and parse cache from Democlip or CS2 Autoclip
+if present.
+
+**Updates**: the app checks the Postplant GitHub repository for a new release once a day and shows a banner when one is
+out. **Update now** (or **Settings → App**) downloads it, checks its SHA-256, closes Postplant,
 installs it and starts it again. The installed app runs the new installer quietly; the portable
 one replaces its exe and `service` folder and keeps `data` and `tools`. Run from source, update
 with `git pull`.
@@ -88,7 +96,7 @@ with `git pull`.
 ## HLAE
 
 [HLAE](https://github.com/advancedfx/advancedfx) records CS2 frame by frame and ffmpeg encodes
-what it records. On first start Democlip downloads the latest HLAE release and an ffmpeg build
+what it records. On first start Postplant downloads the latest HLAE release and an ffmpeg build
 ([BtbN's](https://github.com/BtbN/FFmpeg-Builds), GPL, so it has x264/x265; a 200 MB download of
 which only `ffmpeg.exe` is kept), checks each against the SHA-256 that GitHub publishes for it, and
 puts ffmpeg in `HLAE\ffmpeg\bin`, where HLAE looks for it.
@@ -104,9 +112,9 @@ instead (and kept up to date the same way). An `ffmpeg.ini` in its `ffmpeg` fold
 
 ## Match bot: clip your matchmaking demos automatically
 
-The CS2 2D Replay Viewer's match bot downloads every new Premier and competitive demo. Point
-**Settings → Match bot** at it (the viewer's built-in bot at `http://127.0.0.1:8731`, or one on a
-server) with its `BOT_TOKEN`, and **Test** it. While Watch is on, matches the bot downloads after
+The optional [match bot from the 2D viewer](https://github.com/TimHyatt707/cs2-2d-viewer/tree/main/match-bot)
+downloads Premier and competitive demos. Point **Settings → Match bot** at an existing bot service,
+enter its `BOT_TOKEN`, and click **Test**. While Watch is on, matches the bot downloads after
 Watch was turned on are fetched into `bot-demos` next to the settings and clipped like any other
 demo. Older matches: **Fetch** (newest 5, 10, 25 or all) downloads them into the same folder,
 where they show up under **Demos** to clip by hand. Fetched demos stay there; tick **Delete fetched
@@ -183,11 +191,12 @@ in the game end up.
 | `src/encode.ts` | ffmpeg options for each codec and encoder, and which encoders work on this PC. |
 | `src/hlae.ts` | Installs and updates HLAE and ffmpeg from their GitHub releases, checking each download's SHA-256. |
 | `src/hide.ts` | Hiding CS2 while it records: off-screen window, no focus, muted in the Windows mixer. |
-| `src/update.ts` | Updates Democlip itself from its GitHub releases (installer or portable zip). |
+| `src/update.ts` | Updates Postplant from its GitHub releases (installer or portable ZIP). |
 | `src/netcon.ts`, `src/console.ts` | CS2's remote console (`-netconport`). |
 | `src/engine.ts` | The watcher and job queue: folders, watch state, clip library. |
 | `src/bot.ts` | Fetching demos from the match bot. |
-| `src/server.ts`, `ui/` | The local service on 127.0.0.1:8740 and the page (plain JS, no build step). |
+| `src/server.ts`, `ui/` | The local service on 127.0.0.1:8741 and the main interface. |
+| `replay/` | The React and PixiJS replay interface, parser worker, radar assets, and replay format. Vite builds it into `ui/replay/` for the local service and Windows bundle. |
 | `src/config.ts` | Settings (`config.json`), defaults and where data lives. |
 | `desktop/` | The Windows app: Tauri config, icons, splash page and the Rust side that runs the bundled service. `scripts/prepare-service.mjs` stages Node and the service for it; `scripts/make-portable.mjs` packs the portable zip. |
 
@@ -211,10 +220,19 @@ the start of the next recording. CS2's video settings are put back after it quit
 ## Updating after a CS2 patch
 
 - **Demo won't parse**: update `@laihoe/demoparser2` (`pnpm update @laihoe/demoparser2`).
+- **2D replay won't parse after a game update**: update the pinned parser revision in
+  `replay/crates/parser-wasm/build.sh` and rebuild the WASM parser.
+- **Radar is outdated**: run `node replay/scripts/update-maps.mjs`.
 - **Recording fails or HLAE won't start CS2**: a new HLAE usually follows within a few days, and
-  Democlip installs it on its own (or **Settings → HLAE → Check for updates**).
+  Postplant installs it on its own (or **Settings → HLAE → Check for updates**).
 
 ## Credits
+
+Clipping and the desktop shell come from [Noman’s CS2 Democlip](https://github.com/noman1000/CS2-Democlip).
+The 2D replay implementation comes from [TimHyatt707/cs2-2d-viewer](https://github.com/TimHyatt707/cs2-2d-viewer).
+Radar images and game icons are © Valve Corporation, sourced through
+[cs2-map-icons](https://github.com/MurkyYT/cs2-map-icons) and
+[counter-strike-icons](https://github.com/Juknum/counter-strike-icons).
 
 Parsing by [demoparser2](https://github.com/LaihoE/demoparser) (MIT). Recording by
 [HLAE](https://github.com/advancedfx/advancedfx) and [FFmpeg](https://ffmpeg.org) (builds by

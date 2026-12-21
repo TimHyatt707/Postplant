@@ -28,6 +28,7 @@ fs.copyFileSync(process.execPath, path.join(out, "node.exe"));
 fs.writeFileSync(path.join(out, "node-version.txt"), process.versions.node);
 fs.cpSync(path.join(root, "src"), path.join(out, "src"), { recursive: true });
 fs.cpSync(path.join(root, "ui"), path.join(out, "ui"), { recursive: true });
+fs.copyFileSync(path.join(root, "LICENSE"), path.join(out, "LICENSE"));
 fs.writeFileSync(
   path.join(out, "package.json"),
   JSON.stringify({ name: pkg.name, version: pkg.version, private: true, type: "module", dependencies: pkg.dependencies }, null, 2),

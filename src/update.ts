@@ -1,4 +1,4 @@
-// Updates Democlip itself from its GitHub releases: the installer for the installed app, the zip
+// Updates Postplant itself from its GitHub releases: the installer for the installed app, the zip
 // for the portable one. Downloads are checked against GitHub's SHA-256 like HLAE's. Installing
 // closes the app, so a small hidden PowerShell script finishes the job and starts it again.
 import { execFileSync } from "node:child_process";
@@ -7,7 +7,7 @@ import path from "node:path";
 import { DATA, INSTALLED, ROOT } from "./config.ts";
 import { asset, download, releaseJson, unzip, type Release } from "./hlae.ts";
 
-const APP_API = "https://api.github.com/repos/noman1000/CS2-Democlip/releases/latest";
+const APP_API = "https://api.github.com/repos/TimHyatt707/Postplant/releases/latest";
 
 export const APP_VERSION: string = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
 
@@ -22,7 +22,7 @@ export const canSelfUpdate = () => APP_KIND !== "source" && !!APP_EXE && fs.exis
 export async function latestApp(): Promise<Release> {
   const rel = await releaseJson(APP_API);
   const portable = APP_KIND === "portable";
-  return asset(rel, (n) => (portable ? /_x64-portable\.zip$/i.test(n) : /_x64-setup\.exe$/i.test(n)), portable ? "portable app" : "installer");
+  return asset(rel, (n) => (portable ? /^Postplant_.*_x64-portable\.zip$/i.test(n) : /^Postplant_.*_x64-setup\.exe$/i.test(n)), portable ? "portable app" : "installer");
 }
 
 const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
@@ -39,9 +39,9 @@ export async function installApp(rel: Release, progress: (s: string) => void): P
   const exeDir = path.dirname(APP_EXE);
   let finish: string;
   if (APP_KIND === "portable") {
-    const zip = path.join(work, "democlip.zip");
-    await download(rel, zip, `Democlip ${rel.version}`, progress);
-    progress(`Unpacking Democlip ${rel.version}`);
+    const zip = path.join(work, "postplant.zip");
+    await download(rel, zip, `Postplant ${rel.version}`, progress);
+    progress(`Unpacking Postplant ${rel.version}`);
     const out = path.join(work, "new");
     await unzip(zip, out);
     const top = fs.readdirSync(out).map((d) => path.join(out, d)).find((d) => fs.existsSync(path.join(d, "service", "node.exe")));
@@ -56,8 +56,8 @@ export async function installApp(rel: Release, progress: (s: string) => void): P
       `Remove-Item -LiteralPath ${q(work)} -Recurse -Force -ErrorAction SilentlyContinue`,
     ].join("\n");
   } else {
-    const setup = path.join(work, `CS2-Democlip_${rel.version}_x64-setup.exe`);
-    await download(rel, setup, `Democlip ${rel.version}`, progress);
+    const setup = path.join(work, `Postplant_${rel.version}_x64-setup.exe`);
+    await download(rel, setup, `Postplant ${rel.version}`, progress);
     // /P: passive (progress bar only), /R: start the app when done.
     finish = `Start-Process -FilePath ${q(setup)} -ArgumentList '/P','/R' -Wait\nRemove-Item -LiteralPath ${q(work)} -Recurse -Force -ErrorAction SilentlyContinue`;
   }

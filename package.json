@@ -1,22 +1,25 @@
 {
-  "name": "cs2-democlip",
+  "name": "postplant",
   "version": "0.10.0",
   "private": true,
   "license": "MIT",
   "type": "module",
-  "description": "Finds highlights in CS2 demos and records them as in-game video clips.",
+  "description": "Review CS2 demos on a 2D map and record in-game highlights.",
   "scripts": {
     "plan": "node --max-old-space-size=8000 --import tsx src/cli.ts plan",
-    "typecheck": "tsc --noEmit -p .",
+    "typecheck": "tsc --noEmit -p . && pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "build:replay": "pnpm --filter @postplant/replay build",
     "con": "node --import tsx src/console.ts",
     "record": "node --max-old-space-size=8000 --import tsx src/cli.ts record",
     "watch": "node --max-old-space-size=8000 --import tsx src/cli.ts watch",
-    "start": "node --max-old-space-size=8000 --import tsx src/server.ts"
+    "start": "pnpm build:replay && node --max-old-space-size=8000 --import tsx src/server.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "tsx": "^4.23.15",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",

@@ -1,8 +1,9 @@
-// Local web UI and API for the clipper: http://127.0.0.1:8740 (this PC only).
+// Local web UI and API: http://127.0.0.1:8741 (this PC only).
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
+import { pipeline } from "node:stream/promises";
 import { ROOT, checkJobRecord, readSettings, defaultSettings, resolveHlaeDir, writeSettings, type Config } from "./config.ts";
 import { Engine } from "./engine.ts";
 import type { ClipEdit } from "./highlights.ts";
@@ -10,13 +11,15 @@ import { botStatus } from "./bot.ts";
 import { ENCODER_LABELS, customArgsProblem, estimateSize, workingEncoders } from "./encode.ts";
 import { encodeInfo, ffmpegPath } from "./record.ts";
 
-const PORT = Number(process.env.DEMOCLIP_PORT ?? 8740);
+const PORT = Number(process.env.DEMOCLIP_PORT ?? 8741);
 const UI = path.join(ROOT, "ui");
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".wasm": "application/wasm",
   ".woff2": "font/woff2",
   ".woff": "font/woff",
 };
@@ -176,7 +179,7 @@ const server = http.createServer(async (req, res) => {
       });
       return;
     }
-    if (route === "GET /api/status") return send(res, 200, engine.status);
+    if (route === "GET /api/status") return send(res, 200, { product: "Postplant", ...engine.status });
     if (route === "GET /api/settings") {
       const cfg = engine.cfg;
       return send(res, 200, { settings: readSettings(), defaults: defaultSettings(), effective: { linkedSteamId: cfg.linkedSteamId, folders: cfg.watch.folders, outDir: cfg.record.outDir }, checks: checks(cfg) });
@@ -228,6 +231,27 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, (await workingEncoders(file)).map((e) => ({ ...e, label: ENCODER_LABELS[e.encoder] })));
     }
     if (route === "GET /api/demos") return send(res, 200, engine.listDemos());
+    if (route === "POST /api/replay/demo") {
+      const { file } = await body<{ file?: string }>(req);
+      if (typeof file !== "string" || !path.isAbsolute(file) || !/\.dem$/i.test(file)) {
+        return send(res, 400, { error: "Choose a CS2 .dem file." });
+      }
+      const demo = await fs.promises.open(file, "r").catch(() => null);
+      if (!demo) return send(res, 404, { error: "The demo could not be opened." });
+      try {
+        const stat = await demo.stat();
+        const header = Buffer.alloc(8);
+        if (!stat.isFile() || stat.size <= header.length || (await demo.read(header, 0, header.length, 0)).bytesRead !== header.length ||
+            header.toString("ascii") !== "PBDEMS2\0") {
+          return send(res, 400, { error: "This file does not look like a CS2 demo." });
+        }
+        res.writeHead(200, { "content-type": "application/octet-stream", "content-length": stat.size, "cache-control": "no-store" });
+        await pipeline(demo.createReadStream({ start: 0, end: stat.size - 1, autoClose: false }), res);
+        return;
+      } finally {
+        await demo.close();
+      }
+    }
     if (route === "POST /api/plan") {
       const { file } = await body<{ file: string }>(req);
       if (!/\.dem$/i.test(file) || !fs.existsSync(file)) return send(res, 400, { error: "Demo not found." });
@@ -309,7 +333,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && !url.pathname.startsWith("/api/")) {
       const rel = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
       const file = path.resolve(UI, rel);
-      if (!file.startsWith(UI + path.sep) || !fs.existsSync(file)) return send(res, 404, { error: "Not found." });
+      if (!file.startsWith(UI + path.sep) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return send(res, 404, { error: "Not found." });
       res.writeHead(200, { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream", "cache-control": "no-store" });
       return fs.createReadStream(file).pipe(res);
     }
@@ -344,7 +368,7 @@ if (parent) {
 
 server.listen(PORT, "127.0.0.1", () => {
   const url = `http://127.0.0.1:${PORT}`;
-  engine.log(`cs2-democlip on ${url}`);
+  engine.log(`Postplant on ${url}`);
   if (!process.argv.includes("--no-open")) spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore" }).unref();
   void engine.run();
 });

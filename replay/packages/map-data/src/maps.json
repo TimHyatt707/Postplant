@@ -1,0 +1,61 @@
+{
+  "source": "MurkyYT/cs2-map-icons@c8a5166613ffe60d54de69c5b9daa44395deeacb",
+  "maps": {
+    "de_ancient": {
+      "posX": -2953,
+      "posY": 2164,
+      "scale": 5
+    },
+    "de_anubis": {
+      "posX": -2796,
+      "posY": 3328,
+      "scale": 5.22
+    },
+    "de_cache": {
+      "posX": -2000,
+      "posY": 3250,
+      "scale": 5.5
+    },
+    "de_dust2": {
+      "posX": -2476,
+      "posY": 3239,
+      "scale": 4.4
+    },
+    "de_inferno": {
+      "posX": -2087,
+      "posY": 3870,
+      "scale": 4.9
+    },
+    "de_mirage": {
+      "posX": -3230,
+      "posY": 1713,
+      "scale": 5
+    },
+    "de_nuke": {
+      "posX": -3453,
+      "posY": 2887,
+      "scale": 7,
+      "lowerBelowZ": -495,
+      "hasLower": true
+    },
+    "de_overpass": {
+      "posX": -4831,
+      "posY": 1781,
+      "scale": 5.2
+    },
+    "de_train": {
+      "posX": -2308,
+      "posY": 2078,
+      "scale": 4.082077,
+      "lowerBelowZ": -50,
+      "hasLower": true
+    },
+    "de_vertigo": {
+      "posX": -3168,
+      "posY": 1762,
+      "scale": 4,
+      "lowerBelowZ": 11700,
+      "hasLower": true
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@cs2v/map-data",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@cs2v/replay-format": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "^8.4.0"
+  }
+}

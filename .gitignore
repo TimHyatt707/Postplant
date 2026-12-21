@@ -9,3 +9,7 @@ desktop/src-tauri/target
 desktop/src-tauri/gen
 desktop/src-tauri/resources/service
 tools/
+ui/replay/
+replay/crates/parser-wasm/target/
+replay/crates/parser-wasm/vendor/
+cs2-settings-to-restore.json

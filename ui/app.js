@@ -1,4 +1,4 @@
-// CS2 Democlip UI: plain JS, talks to the local service (src/server.ts).
+// Postplant UI: plain JS, talks to the local service (src/server.ts).
 
 // ---------- helpers ----------
 function h(tag, attrs = {}, ...kids) {
@@ -43,7 +43,7 @@ function toast(msg) {
 
 // ---------- state ----------
 const state = {
-  view: "clips",
+  view: "demos",
   status: null,
   settings: null,
   library: [],
@@ -103,7 +103,7 @@ function updateApp(e) {
   });
 }
 
-/** The newer Democlip release, if one is out and this copy can install it. */
+/** The newer Postplant release, if one is out and this copy can install it. */
 function appUpdate() {
   const a = state.status?.app;
   return a && a.latest && newerVersion(a.latest, a.version) ? a : null;
@@ -122,7 +122,7 @@ function renderBanner() {
           a.busy
             ? `${a.busy}…`
             : [
-                `CS2 Democlip ${up.latest} is out (you have ${up.version}). `,
+                `Postplant ${up.latest} is out (you have ${up.version}). `,
                 up.canInstall ? h("button", { class: "primary", onclick: updateApp }, "Update now") : h("span", { class: "note" }, "Update with git pull. "),
                 h("a", { href: up.page, target: "_blank" }, "What's new"),
                 h("button", { onclick: () => (sessionStorage.setItem(`skip-${up.latest}`, "1"), renderBanner()) }, "Later"),
@@ -165,7 +165,7 @@ function appSection() {
     h(
       "div",
       { class: "row" },
-      h("span", { class: "ok" }, `CS2 Democlip ${a.version}`),
+      h("span", { class: "ok" }, `Postplant ${a.version}`),
       h("span", { class: "note" }, a.kind === "portable" ? "portable" : a.kind === "installed" ? "installed" : "running from source"),
     ),
     h(
@@ -197,14 +197,14 @@ function appSection() {
           ],
     ),
     up && !a.canInstall ? h("div", { class: "row" }, h("span", { class: "note" }, "This copy runs from source: update it with git pull.")) : null,
-    up && a.canInstall ? h("div", { class: "row" }, h("span", { class: "note" }, "Updating closes Democlip, installs the new version and starts it again. Settings and clips stay.")) : null,
+    up && a.canInstall ? h("div", { class: "row" }, h("span", { class: "note" }, "Updating closes Postplant, installs the new version and starts it again. Settings and clips stay.")) : null,
     a.error ? h("div", { class: "row" }, h("span", { class: "bad" }, a.error)) : null,
     a.kind !== "source"
       ? h(
           "div",
           { class: "row" },
-          check("closeToTray", "Closing the window keeps Democlip running in the tray"),
-          h("span", { class: "note" }, draft.closeToTray ? "so Watch keeps clipping; quit from the tray icon" : "the close button quits Democlip; Watch stops until you open it again"),
+          check("closeToTray", "Closing the window keeps Postplant running in the tray"),
+          h("span", { class: "note" }, draft.closeToTray ? "so Watch keeps clipping; quit from the tray icon" : "the close button quits Postplant; Watch stops until you open it again"),
         )
       : null,
   );
@@ -219,7 +219,7 @@ function hlaeSection() {
     "div",
     { class: "section" },
     h("h3", {}, "HLAE"),
-    h("p", { class: "hint" }, "HLAE records CS2 frame by frame, and ffmpeg encodes what it records. Democlip can install both from their GitHub releases and keep HLAE up to date: CS2 updates often need a new HLAE."),
+    h("p", { class: "hint" }, "HLAE records CS2 frame by frame, and ffmpeg encodes the video. Postplant can install both and keep HLAE up to date."),
     h(
       "div",
       { class: "row" },
@@ -305,7 +305,38 @@ function closeModal() {
   modal.replaceChildren();
 }
 modal.addEventListener("click", (e) => e.target === modal && closeModal());
-document.addEventListener("keydown", (e) => e.key === "Escape" && !modal.classList.contains("hidden") && closeModal());
+const replayDialog = document.getElementById("replay");
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !replayDialog.open && !modal.classList.contains("hidden")) closeModal();
+});
+
+function openReplay(file, { tick, steamid = state.settings?.effective.linkedSteamId, onClip } = {}) {
+  if (replayDialog.open) return;
+  const name = file.split(/[\\/]/).pop();
+  const frame = h("iframe", { title: "2D replay", src: "/replay/index.html" });
+  const close = h("button", { autofocus: true, onclick: () => replayDialog.close() }, onClip ? "Back to highlights" : "Back to demos");
+  fill(replayDialog, h("div", { class: "dialog-head" }, h("h3", { id: "replay-title" }, "2D Replay"), close), frame);
+
+  const receive = (event) => {
+    if (!replayDialog.open || event.origin !== location.origin || event.source !== frame.contentWindow) return;
+    if (event.data?.kind === "postplant:replay-ready") {
+      frame.contentWindow.postMessage({ kind: "postplant:open-demo", file, name, tick, steamid }, location.origin);
+    }
+    if (event.data?.kind === "postplant:clip-moment" && Number.isSafeInteger(event.data.tick) &&
+        typeof event.data.steamid === "string") {
+      const moment = { tick: event.data.tick, steamid: event.data.steamid };
+      replayDialog.close();
+      if (onClip) onClip(moment);
+      else void openPicker(file, moment);
+    }
+  };
+  window.addEventListener("message", receive);
+  replayDialog.addEventListener("close", () => {
+    window.removeEventListener("message", receive);
+    if (replayDialog.contains(frame)) replayDialog.replaceChildren();
+  }, { once: true });
+  replayDialog.showModal();
+}
 
 // ---------- clips view ----------
 function mediaUrl(rel) {
@@ -495,6 +526,7 @@ function renderDemos() {
                 h(
                   "td",
                   { class: "actions" },
+                  h("button", { onclick: () => openReplay(d.file) }, "2D Replay"),
                   h("button", { class: "primary", onclick: () => openPicker(d.file) }, "Highlights…"),
                   h(
                     "button",
@@ -522,21 +554,30 @@ async function loadDemos() {
   if (state.view === "demos") renderDemos();
 }
 
-async function openPicker(file) {
+async function openPicker(file, replayMoment) {
   loadEncoders();
   const name = file.split(/[\\/]/).pop();
-  openModal(h("div", { class: "dialog" }, h("div", { class: "dialog-head" }, h("h3", {}, name)), h("div", { class: "dialog-body" }, "Reading the demo…")));
+  const loading = h("div", { class: "dialog" },
+    h("div", { class: "dialog-head" }, h("h3", {}, name), h("button", { onclick: closeModal }, "Close")),
+    h("div", { class: "dialog-body", role: "status" }, "Reading the demo…"));
+  openModal(loading);
   let plan;
   try {
     plan = await api("POST", "/api/plan", { file });
   } catch (e) {
-    openModal(h("div", { class: "dialog" }, h("div", { class: "dialog-head" }, h("h3", {}, name), h("button", { onclick: closeModal }, "Close")), h("div", { class: "dialog-body" }, e.message)));
+    if (!modal.contains(loading)) return;
+    openModal(h("div", { class: "dialog" },
+      h("div", { class: "dialog-head" }, h("h3", {}, name),
+        h("button", { onclick: () => openReplay(file) }, "2D Replay"),
+        h("button", { onclick: closeModal }, "Close")),
+      h("div", { class: "dialog-body", role: "alert" }, e.message)));
     return;
   }
   const tr = plan.tickRate || 64;
 
   // This job's recording settings: a copy of the saved ones that can be changed for this job only.
   if (!state.settings) await loadSettings();
+  if (!modal.contains(loading)) return;
   const baseRecord = state.settings.settings.record;
   let job = structuredClone(baseRecord);
   let jobOpen = false;
@@ -617,6 +658,21 @@ async function openPicker(file) {
     return (r ?? plan.rounds[0])?.number ?? 1;
   };
   let focus = firstRound();
+  let replayNote = "";
+
+  const addReplayMoment = ({ tick, steamid }) => {
+    // The replay parser can omit warm-up and restarted rounds. Match on the demo tick.
+    const round = plan.rounds.find((r) => tick >= r.startTick && tick <= r.lastTick);
+    if (!round || round.lastTick - round.startTick < tr || !nameOf.has(steamid) || !round.teams[steamid]) {
+      replayNote = "This player has no recordable POV at that point. Try another player or moment.";
+      render();
+      return;
+    }
+    replayNote = "";
+    focus = round.number;
+    who = steamid;
+    addAround(round, steamid, tick, []);
+  };
 
   const markEdited = (it) => {
     if (it.custom) return;
@@ -855,7 +911,16 @@ async function openPicker(file) {
       h(
         "div",
         { class: "dialog" },
-        h("div", { class: "dialog-head" }, h("h3", {}, mapName(plan.map), " ", h("span", { class: "name" }, name)), h("button", { onclick: closeModal }, "Close")),
+        h(
+          "div",
+          { class: "dialog-head" },
+          h("h3", {}, mapName(plan.map), " ", h("span", { class: "name" }, name)),
+          h("button", { onclick: () => {
+            const clip = items.get(selected);
+            openReplay(file, { tick: clip?.parts[0]?.startTick ?? r?.freezeEndTick, steamid: clip?.steamid ?? (who === "all" ? undefined : who), onClip: addReplayMoment });
+          } }, "2D Replay"),
+          h("button", { onclick: closeModal }, "Close"),
+        ),
         h(
           "div",
           { class: "dialog-body" },
@@ -875,6 +940,7 @@ async function openPicker(file) {
             h("button", { onclick: () => (list.forEach((c) => picked.delete(c.id)), render()) }, "Select none"),
           ),
           jobOpen ? jobPanel() : null,
+          replayNote ? h("p", { role: "status", class: "bad" }, replayNote) : null,
           !linkedIn ? h("p", { class: "sub" }, "Your account isn't in this match, so every player is shown.") : null,
           plan.rounds.length ? [roundStrip(), roundView(r), editor()] : null,
           list.length
@@ -944,7 +1010,8 @@ async function openPicker(file) {
     const body = modal.querySelector(".dialog-body");
     if (body) body.scrollTop = scroll;
   };
-  render();
+  if (replayMoment) addReplayMoment(replayMoment);
+  else render();
 }
 
 // ---------- settings view ----------
@@ -1539,7 +1606,7 @@ function renderSettings() {
           "button",
           {
             class: resetArmed ? "danger" : "",
-            title: "Every setting back to how Democlip comes; the match bot address and token are kept",
+            title: "Restore Postplant defaults and keep the match bot address and token",
             onclick: () => {
               if (!resetArmed) {
                 resetArmed = true;
@@ -1653,4 +1720,4 @@ function connect() {
 renderStatus();
 connect();
 await loadSettings();
-go(["clips", "demos", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "clips");
+go(["clips", "demos", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "demos");

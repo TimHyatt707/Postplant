@@ -284,7 +284,7 @@ export const CONFIG_FILE = path.join(DATA, "config.json");
 export function defaultClipsDir(): string {
   if (!INSTALLED) return path.join(ROOT, "clips");
   // Before 0.5.0 the app was CS2 Autoclip: keep using its clips folder if that's where clips are.
-  const dir = path.join(os.homedir(), "Videos", "CS2 Democlip");
+  const dir = path.join(os.homedir(), "Videos", "Postplant");
   const old = path.join(os.homedir(), "Videos", "CS2 Autoclip");
   return !fs.existsSync(dir) && fs.existsSync(old) ? old : dir;
 }

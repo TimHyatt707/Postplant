@@ -1,0 +1,14 @@
+:root {
+  color-scheme: dark;
+  background: #06080c;
+  color: #eef1f6;
+  font: 14px/1.5 "Inter Variable", system-ui, sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root { margin: 0; height: 100%; }
+
+.replay-status { display: grid; height: 100%; place-items: center; padding: 24px; text-align: center; }
+.replay-status strong { font: 700 26px/1 "Barlow Condensed", system-ui, sans-serif; }
+.replay-status p { max-width: 50ch; color: #9aa4b5; overflow-wrap: anywhere; }
+.cs2v-viewer .cs2v-dock-btn:disabled { opacity: 0.55; cursor: default; }

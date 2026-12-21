@@ -1,4 +1,4 @@
-// Packs the portable app after `tauri build`: CS2 Democlip.exe, its service folder and a
+// Packs the portable app after `tauri build`: Postplant.exe, its service folder and a
 // portable.txt (which makes the app keep settings and HLAE next to it) in one zip.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -21,9 +21,9 @@ fs.writeFileSync(
   [
     `${name} ${conf.version}, portable.`,
     "",
-    "Run CS2 Democlip.exe. Nothing is installed: settings, watch state and the parse cache go in",
+    `Run ${name}.exe. Settings, watch state and the parse cache go in`,
     "the data folder here, and HLAE and ffmpeg (installed by the app) in the tools folder here.",
-    "Clips go to Videos\\CS2 Democlip unless you pick another folder in Settings.",
+    `Clips go to Videos\\${name} unless you pick another folder in Settings.`,
     "Needs WebView2, which Windows 10 and 11 already have.",
     "",
     "Delete this file and the app keeps its things in your user folders like the installed app.",

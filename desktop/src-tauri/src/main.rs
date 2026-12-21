@@ -1,4 +1,4 @@
-// CS2 Democlip desktop app: runs the clipper's local service (bundled Node + src/) and shows its
+// Postplant desktop app: runs the local service (bundled Node + src/) and shows its
 // page in a window. Closing the window keeps it in the tray so folder watching carries on (or quits,
 // with "closeToTray": false in the settings); Quit in the tray menu stops the service.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -15,7 +15,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewWindow, WindowEvent};
 
-const PORT: u16 = 8740;
+const PORT: u16 = 8741;
 
 /// The service we started (none when one was already running, e.g. `pnpm start`).
 struct Service(Mutex<Option<Child>>);
@@ -62,12 +62,12 @@ fn main() {
 }
 
 fn tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Open CS2 Democlip", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open Postplant", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit])?;
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().cloned().expect("app icon"))
-        .tooltip("CS2 Democlip")
+        .tooltip("Postplant")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id.as_ref() {
@@ -103,13 +103,13 @@ fn show(app: &AppHandle) {
 /// Starts the service unless one is already answering, waits for it, then opens its page.
 fn start(app: &AppHandle) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("no window")?;
-    if !is_democlip() {
+    if !is_postplant() {
         if port_open() {
-            return Err(format!("Another program is using port {PORT}. Close it and start CS2 Democlip again."));
+            return Err(format!("Another program is using port {PORT}. Close it and start Postplant again."));
         }
         spawn_service(app)?;
         let until = Instant::now() + Duration::from_secs(30);
-        while !is_democlip() {
+        while !is_postplant() {
             if Instant::now() > until {
                 return Err(format!("The service didn't start. Its log: {}", log_path(app)?.display()));
             }
@@ -194,13 +194,19 @@ fn folders(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     Ok((data, tools))
 }
 
-/// The app was called CS2 Autoclip before 0.5.0: on first start, copy its settings, watch state and
-/// cache over so nothing is lost. The old folder is left as it was.
+/// On first start, copy settings, watch state and cache from Democlip or its Autoclip predecessor.
 fn carry_over_old_data(data: &Path) {
-    let Some(old) = data.parent().map(|p| p.join("com.cs2tools.autoclip")) else { return };
-    if data.exists() || !old.join("config.json").exists() {
+    if data.exists() {
         return;
     }
+    let Some(parent) = data.parent() else { return };
+    let Some(old) = ["com.cs2tools.democlip", "com.cs2tools.autoclip"]
+        .into_iter()
+        .map(|id| parent.join(id))
+        .find(|dir| dir.join("config.json").is_file())
+    else {
+        return;
+    };
     fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(to)?;
         for entry in std::fs::read_dir(from)? {
@@ -224,7 +230,7 @@ fn port_open() -> bool {
 }
 
 /// True when the clipper's service answers on the port (ours or one started from source).
-fn is_democlip() -> bool {
+fn is_postplant() -> bool {
     let Ok(mut s) = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], PORT)), Duration::from_millis(300)) else {
         return false;
     };
@@ -235,7 +241,7 @@ fn is_democlip() -> bool {
     }
     let mut body = String::new();
     let _ = s.read_to_string(&mut body);
-    body.starts_with("HTTP/1.1 200") && body.contains("\"phase\"")
+    body.starts_with("HTTP/1.1 200") && body.contains("\"product\":\"Postplant\"")
 }
 
 /// Drops Windows' \\?\ prefix, which Node's module loader doesn't like.

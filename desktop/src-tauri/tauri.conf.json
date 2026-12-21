@@ -1,16 +1,16 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "CS2 Democlip",
-  "mainBinaryName": "cs2-democlip",
+  "productName": "Postplant",
+  "mainBinaryName": "postplant",
   "version": "0.10.0",
-  "identifier": "com.cs2tools.democlip",
+  "identifier": "com.cs2tools.postplant",
   "build": {
     "frontendDist": "../splash"
   },
   "app": {
     "windows": [
       {
-        "title": "CS2 Democlip",
+        "title": "Postplant",
         "width": 1280,
         "height": 860,
         "minWidth": 760,

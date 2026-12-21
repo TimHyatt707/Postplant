@@ -39,7 +39,7 @@ export type Phase = "idle" | "checking" | "planning" | "recording" | "waiting-cs
 
 export interface HlaeStatus {
   dir: string;
-  /** Democlip's own copy (not one the player set up). */
+  /** HLAE is managed by Postplant. */
   managed: boolean;
   /** Installed version, null when HLAE isn't there. */
   version: string | null;
@@ -162,14 +162,14 @@ export class Engine extends EventEmitter {
     this.setStatus({ app: { ...this.status.app, ...patch } });
   }
 
-  /** Looks for a new Democlip release (once a day, or from the page). */
+  /** Looks for a new Postplant release (once a day, or from the page). */
   async checkApp(): Promise<AppStatus> {
     try {
       this.appRelease = await latestApp();
       this.setApp({ latest: this.appRelease.version, page: this.appRelease.page, checkedAt: Date.now(), error: null });
-      if (newer(this.appRelease.version, APP_VERSION) && this.loggedApp !== this.appRelease.version && (this.loggedApp = this.appRelease.version)) this.log(`Democlip ${this.appRelease.version} is out (this is ${APP_VERSION})`);
+      if (newer(this.appRelease.version, APP_VERSION) && this.loggedApp !== this.appRelease.version && (this.loggedApp = this.appRelease.version)) this.log(`Postplant ${this.appRelease.version} is out (this is ${APP_VERSION})`);
     } catch (e) {
-      this.setApp({ checkedAt: Date.now(), error: `Couldn't check for Democlip updates: ${(e as Error).message}` });
+      this.setApp({ checkedAt: Date.now(), error: `Couldn't check for Postplant updates: ${(e as Error).message}` });
     }
     this.nextAppCheck = Date.now() + 24 * 3_600_000;
     return this.status.app;
@@ -178,7 +178,7 @@ export class Engine extends EventEmitter {
   /** Downloads and installs the newest release, then exits so the app can be replaced and restarted. */
   async updateApp(): Promise<void> {
     if (!canSelfUpdate()) throw new Error("Running from source: update with git pull.");
-    if (this.busy || this.status.phase === "hlae") throw new Error("Democlip is busy; update once it has finished.");
+    if (this.busy || this.status.phase === "hlae") throw new Error("Postplant is busy; update once it has finished.");
     if (cs2Running()) throw new Error("Close CS2 first.");
     if (this.updatingApp) throw new Error("Already updating.");
     this.updatingApp = true;
@@ -188,9 +188,9 @@ export class Engine extends EventEmitter {
       // Nothing new starts while the download runs.
       const watching = this.st.watching;
       this.tasks = [];
-      this.log(`updating Democlip ${APP_VERSION} -> ${rel.version}`);
+      this.log(`updating Postplant ${APP_VERSION} -> ${rel.version}`);
       await installApp(rel, (busy) => this.setApp({ busy }));
-      this.setApp({ busy: `Installing Democlip ${rel.version}; it restarts by itself` });
+      this.setApp({ busy: `Installing Postplant ${rel.version}. It will restart automatically.` });
       this.st.watching = watching;
       this.saveState();
       setTimeout(() => process.exit(0), 800);

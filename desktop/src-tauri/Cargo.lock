@@ -541,15 +541,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cs2-democlip"
-version = "0.10.0"
-dependencies = [
- "tauri",
- "tauri-build",
- "tauri-plugin-single-instance",
-]
-
-[[package]]
 name = "cssparser"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2327,6 +2318,15 @@ dependencies = [
  "pin-project-lite",
  "rustix",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "postplant"
+version = "0.10.0"
+dependencies = [
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-single-instance",
 ]
 
 [[package]]

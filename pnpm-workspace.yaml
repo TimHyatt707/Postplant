@@ -1,0 +1,6 @@
+packages:
+  - desktop
+  - replay
+  - replay/packages/*
+allowBuilds:
+  esbuild: true
