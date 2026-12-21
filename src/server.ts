@@ -7,7 +7,8 @@ import { pipeline } from "node:stream/promises";
 import { ROOT, checkJobRecord, readSettings, defaultSettings, resolveHlaeDir, writeSettings, type Config } from "./config.ts";
 import { Engine } from "./engine.ts";
 import type { ClipEdit } from "./highlights.ts";
-import { botStatus } from "./bot.ts";
+import { botEnabled, botLink, botStatus, manageBot } from "./bot.ts";
+import { botHost } from "./bot-host.ts";
 import { ENCODER_LABELS, customArgsProblem, estimateSize, workingEncoders } from "./encode.ts";
 import { encodeInfo, ffmpegPath } from "./record.ts";
 
@@ -290,7 +291,7 @@ const server = http.createServer(async (req, res) => {
       const { url: botUrl, token } = await body<{ url: string; token: string }>(req);
       if (!/^https?:\/\/[^\s]+$/i.test(botUrl?.trim() ?? "")) return send(res, 200, { ok: false, error: "The address should look like http://192.168.1.20:8730." });
       try {
-        const st = await botStatus(botUrl, token ?? "");
+        const st = await botStatus({ url: botUrl, token: token ?? "" });
         return send(res, 200, {
           ok: true,
           connected: st.connected,
@@ -299,6 +300,25 @@ const server = http.createServer(async (req, res) => {
         });
       } catch (e) {
         return send(res, 200, { ok: false, error: (e as Error).message });
+      }
+    }
+    if (route === "GET /api/bot") {
+      // The bot Settings manages: Postplant's own (with its log) or the one it connects to.
+      const cfg = engine.cfg;
+      const host = cfg.bot.mode === "hosted" ? botHost.status() : null;
+      if (!botEnabled(cfg)) return send(res, 200, { host, bot: null, error: null });
+      try {
+        return send(res, 200, { host, bot: await botStatus(botLink(cfg)), error: null });
+      } catch (e) {
+        return send(res, 200, { host, bot: null, error: (e as Error).message });
+      }
+    }
+    if (route === "POST /api/bot/manage") {
+      const { method, route: botRoute, body: botBody } = await body<{ method: string; route: string; body?: unknown }>(req);
+      try {
+        return send(res, 200, await manageBot(engine.cfg, String(method), String(botRoute), botBody));
+      } catch (e) {
+        return send(res, 400, { error: (e as Error).message });
       }
     }
     if (route === "GET /api/library") return send(res, 200, engine.library());

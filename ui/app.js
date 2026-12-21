@@ -310,17 +310,18 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !replayDialog.open && !modal.classList.contains("hidden")) closeModal();
 });
 
-function openReplay(file, { tick, steamid = state.settings?.effective.linkedSteamId, onClip } = {}) {
+function openReplay(file, { tick, steamid = state.settings?.effective.linkedSteamId, onClip, onClips } = {}) {
   if (replayDialog.open) return;
   const name = file.split(/[\\/]/).pop();
   const frame = h("iframe", { title: "2D replay", src: "/replay/index.html" });
-  const close = h("button", { autofocus: true, onclick: () => replayDialog.close() }, onClip ? "Back to highlights" : "Back to demos");
+  const close = h("button", { autofocus: true, onclick: () => replayDialog.close() }, onClip || onClips ? "Back to highlights" : "Back to demos");
   fill(replayDialog, h("div", { class: "dialog-head" }, h("h3", { id: "replay-title" }, "2D Replay"), close), frame);
 
   const receive = (event) => {
     if (!replayDialog.open || event.origin !== location.origin || event.source !== frame.contentWindow) return;
     if (event.data?.kind === "postplant:replay-ready") {
-      frame.contentWindow.postMessage({ kind: "postplant:open-demo", file, name, tick, steamid }, location.origin);
+      const pad = state.settings?.settings;
+      frame.contentWindow.postMessage({ kind: "postplant:open-demo", file, name, tick, steamid, padBefore: pad?.padBeforeSec, padAfter: pad?.padAfterSec }, location.origin);
     }
     if (event.data?.kind === "postplant:clip-moment" && Number.isSafeInteger(event.data.tick) &&
         typeof event.data.steamid === "string") {
@@ -329,6 +330,17 @@ function openReplay(file, { tick, steamid = state.settings?.effective.linkedStea
       if (onClip) onClip(moment);
       else void openPicker(file, moment);
     }
+    if (event.data?.kind === "postplant:clips" && Array.isArray(event.data.clips)) {
+      const clips = event.data.clips.filter((c) => typeof c?.steamid === "string" && Number.isSafeInteger(c.startTick) && Number.isSafeInteger(c.endTick));
+      if (!clips.length) return;
+      if (event.data.action === "record") {
+        void openReplayRecord(file, clips, () => replayDialog.close());
+        return;
+      }
+      replayDialog.close();
+      if (onClips) onClips(clips);
+      else void openPicker(file, { clips });
+    }
   };
   window.addEventListener("message", receive);
   replayDialog.addEventListener("close", () => {
@@ -336,6 +348,122 @@ function openReplay(file, { tick, steamid = state.settings?.effective.linkedStea
     if (replayDialog.contains(frame)) replayDialog.replaceChildren();
   }, { once: true });
   replayDialog.showModal();
+}
+
+/**
+ * Records clips marked on the 2D replay, with recording settings for this job only. Opens over the
+ * replay; "Back to replay" keeps the marked clips there. `done` closes the replay once they're queued.
+ */
+async function openReplayRecord(file, clips, done) {
+  const dlg = h("dialog", { class: "job-dialog", "aria-labelledby": "job-dialog-title" });
+  document.body.append(dlg);
+  const back = () => dlg.close();
+  dlg.addEventListener("close", () => {
+    if (pickerRefresh === rerender) pickerRefresh = null;
+    dlg.remove();
+  }, { once: true });
+  const head = (...extra) => h("div", { class: "dialog-head" }, h("h3", { id: "job-dialog-title" }, `Record ${plural(clips.length, "clip")}`), ...extra, h("button", { onclick: back }, "Back to replay"));
+  fill(dlg, h("div", { class: "dialog" }, head(), h("div", { class: "dialog-body", role: "status" }, "Reading the demo…")));
+  dlg.showModal();
+
+  let plan;
+  try {
+    loadEncoders();
+    if (!state.settings) await loadSettings();
+    plan = await api("POST", "/api/plan", { file });
+  } catch (e) {
+    if (dlg.open) fill(dlg, h("div", { class: "dialog" }, head(), h("div", { class: "dialog-body", role: "alert" }, e.message)));
+    return;
+  }
+  if (!dlg.open) return;
+  const tr = plan.tickRate || 64;
+  const nameOf = new Map(plan.players.map((p) => [p.steamid, p.name]));
+  // The replay parser can leave out warm-up and restarted rounds, so find each clip's round by tick.
+  const rows = clips.map((c) => {
+    const round = plan.rounds.find((r) => c.startTick >= r.startTick && c.startTick <= r.lastTick);
+    const ok = !!round && nameOf.has(c.steamid) && !!round.teams[c.steamid];
+    return { ...c, round, ok };
+  });
+  const usable = rows.filter((r) => r.ok);
+  const secs = usable.reduce((t, r) => t + (r.endTick - r.startTick) / tr, 0);
+  let error = "";
+  let busy = false;
+
+  function rerender() {
+    if (!dlg.open) return;
+    const scroll = dlg.querySelector(".dialog-body")?.scrollTop ?? 0;
+    const n = jobRec.count();
+    fill(
+      dlg,
+      h(
+        "div",
+        { class: "dialog" },
+        head(),
+        h(
+          "div",
+          { class: "dialog-body" },
+          h("p", { class: "sub" }, "These clips are recorded exactly as marked on the replay, from each player's point of view. The settings below apply to this recording only; your saved settings stay as they are."),
+          h(
+            "div",
+            { class: "pick-list" },
+            rows.map((r) =>
+              h(
+                "div",
+                { class: `pick ${r.ok ? "" : "done"}` },
+                h("span", { class: "meta" }, r.round ? `Round ${r.round.number}` : "—"),
+                h("div", {}, h("div", { class: "who" }, nameOf.get(r.steamid) ?? "?", r.steamid === plan.linkedSteamId ? " (you)" : "")),
+                h("span", { class: "meta" }, r.ok ? "" : "no recordable POV, left out"),
+                h("span", { class: "meta" }, fmtLen((r.endTick - r.startTick) / tr)),
+              ),
+            ),
+          ),
+          jobRec.panel("Clip settings for this recording"),
+        ),
+        h(
+          "div",
+          { class: "dialog-foot" },
+          h(
+            "div",
+            { class: `grow${error ? " bad" : ""}` },
+            error || `${plural(usable.length, "clip")}, about ${fmtLen(secs)} of video${n ? ` · ${plural(n, "setting")} changed for this recording` : ""}`,
+          ),
+          h("button", { onclick: back }, "Back to replay"),
+          h(
+            "button",
+            {
+              class: "primary",
+              disabled: busy || !usable.length,
+              onclick: async () => {
+                busy = true;
+                error = "";
+                rerender();
+                const edits = usable.map((r) => ({ steamid: r.steamid, round: r.round.number, parts: [{ startTick: r.startTick, endTick: r.endTick }], tags: [] }));
+                const changes = jobRec.changes();
+                try {
+                  await api("POST", "/api/record", { file, clipIds: [], edits, record: Object.keys(changes).length ? changes : undefined });
+                } catch (e) {
+                  busy = false;
+                  error = `Couldn't queue the clips: ${e.message}`;
+                  rerender();
+                  return;
+                }
+                dlg.close();
+                done();
+                toast(`Queued ${plural(usable.length, "clip")} from the replay`);
+                await loadDemos();
+              },
+            },
+            busy ? "Queuing…" : `Record ${plural(usable.length, "clip")}`,
+          ),
+        ),
+      ),
+    );
+    const body = dlg.querySelector(".dialog-body");
+    if (body) body.scrollTop = scroll;
+  }
+  const jobRec = jobRecording(state.settings.settings.record, rerender);
+  pickerRefresh = rerender;
+  rerender();
 }
 
 // ---------- clips view ----------
@@ -578,59 +706,10 @@ async function openPicker(file, replayMoment) {
   // This job's recording settings: a copy of the saved ones that can be changed for this job only.
   if (!state.settings) await loadSettings();
   if (!modal.contains(loading)) return;
-  const baseRecord = state.settings.settings.record;
-  let job = structuredClone(baseRecord);
+  const jobRec = jobRecording(state.settings.settings.record, () => render());
   let jobOpen = false;
-  const setKey = (o, k, v) => {
-    const ks = k.split(".");
-    const last = ks.pop();
-    ks.reduce((x, p) => x[p], o)[last] = v;
-  };
   pickerRefresh = () => !modal.classList.contains("hidden") && modal.querySelector(".job-rec") && render();
-  const jobCtx = { r: job, base: baseRecord, set: (k, v) => (setKey(job, k, v), render()), redraw: () => render(), id: "job" };
-  /** What this job changes, as the server takes it. */
-  const jobChanges = () => {
-    const out = {};
-    for (const k of ["resolution", "width", "height", "fps", "codec", "encoder", "rateMode", "crf", "videoKbps", "maxClipMB", "audioKbps", "musicKit", "musicRoundWin", "hideGame"])
-      if (JSON.stringify(job[k]) !== JSON.stringify(baseRecord[k])) out[k] = job[k];
-    const hud = {};
-    for (const k of Object.keys(baseRecord.hud)) if (job.hud[k] !== baseRecord.hud[k]) hud[k] = job.hud[k];
-    if (Object.keys(hud).length) out.hud = hud;
-    return out;
-  };
-  const changedCount = () => {
-    const c = jobChanges();
-    return Object.keys(c).filter((k) => k !== "hud").length + Object.keys(c.hud ?? {}).length;
-  };
-  const jobPanel = () => {
-    const n = changedCount();
-    return h(
-      "div",
-      { class: "job-rec" },
-      h(
-        "div",
-        { class: "job-head" },
-        h("strong", {}, "Recording settings for this job"),
-        h("span", { class: "note" }, n ? `${plural(n, "setting")} changed from your saved settings; the rest are shown faded` : "Same as your saved settings (Settings → Recording). Changes here are for this job only."),
-        h("div", { class: "grow" }),
-        h(
-          "button",
-          {
-            disabled: !n,
-            onclick: () => {
-              job = structuredClone(baseRecord);
-              jobCtx.r = job;
-              render();
-            },
-          },
-          "Reset to saved settings",
-        ),
-      ),
-      recordRows(jobCtx),
-      h("div", { class: "job-sub" }, "On screen in clips"),
-      hudRows(jobCtx),
-    );
-  };
+  const { changes: jobChanges, count: changedCount, panel: jobPanel } = jobRec;
   const nameOf = new Map(plan.players.map((p) => [p.steamid, p.name]));
   const linkedIn = plan.players.some((p) => p.steamid === plan.linkedSteamId);
   const recordedIds = new Set(plan.recordedIds ?? plan.clips.filter((c) => c.recorded).map((c) => c.id));
@@ -672,6 +751,33 @@ async function openPicker(file, replayMoment) {
     focus = round.number;
     who = steamid;
     addAround(round, steamid, tick, []);
+  };
+
+  /** Clips marked on the 2D replay's timeline, kept exactly as marked. */
+  const addReplayClips = (clips) => {
+    const skipped = [];
+    let last = null;
+    for (const c of clips) {
+      const round = plan.rounds.find((r) => c.startTick >= r.startTick && c.startTick <= r.lastTick);
+      if (!round || !nameOf.has(c.steamid) || !round.teams[c.steamid]) {
+        skipped.push(c);
+        continue;
+      }
+      const startTick = clamp(c.startTick, round.startTick, round.lastTick - tr);
+      const endTick = clamp(c.endTick, startTick + tr, round.lastTick);
+      const id = `custom-${nextCustom++}`;
+      items.set(id, { id, steamid: c.steamid, player: nameOf.get(c.steamid) ?? "?", linked: c.steamid === plan.linkedSteamId, round: round.number, kinds: ["custom"], tags: [], parts: [{ startTick, endTick }], custom: true, edited: true });
+      picked.add(id);
+      last = items.get(id);
+    }
+    replayNote = skipped.length ? `${plural(skipped.length, "clip")} from the replay had no recordable POV and ${skipped.length === 1 ? "was" : "were"} left out.` : "";
+    if (last) {
+      selected = last.id;
+      focus = last.round;
+      if (who !== "all" && clips.some((c) => c.steamid !== who)) who = "all";
+      else if (who !== "all") who = last.steamid;
+    }
+    render();
   };
 
   const markEdited = (it) => {
@@ -917,7 +1023,7 @@ async function openPicker(file, replayMoment) {
           h("h3", {}, mapName(plan.map), " ", h("span", { class: "name" }, name)),
           h("button", { onclick: () => {
             const clip = items.get(selected);
-            openReplay(file, { tick: clip?.parts[0]?.startTick ?? r?.freezeEndTick, steamid: clip?.steamid ?? (who === "all" ? undefined : who), onClip: addReplayMoment });
+            openReplay(file, { tick: clip?.parts[0]?.startTick ?? r?.freezeEndTick, steamid: clip?.steamid ?? (who === "all" ? undefined : who), onClip: addReplayMoment, onClips: addReplayClips });
           } }, "2D Replay"),
           h("button", { onclick: closeModal }, "Close"),
         ),
@@ -1010,8 +1116,67 @@ async function openPicker(file, replayMoment) {
     const body = modal.querySelector(".dialog-body");
     if (body) body.scrollTop = scroll;
   };
-  if (replayMoment) addReplayMoment(replayMoment);
+  if (replayMoment?.clips) addReplayClips(replayMoment.clips);
+  else if (replayMoment) addReplayMoment(replayMoment);
   else render();
+}
+
+/**
+ * Recording settings for one job: a copy of the saved ones (`baseRecord`) that can be changed for
+ * that job only. `rerender` redraws whatever shows the panel.
+ */
+function jobRecording(baseRecord, rerender) {
+  let job = structuredClone(baseRecord);
+  const setKey = (o, k, v) => {
+    const ks = k.split(".");
+    const last = ks.pop();
+    ks.reduce((x, p) => x[p], o)[last] = v;
+  };
+  const jobCtx = { r: job, base: baseRecord, set: (k, v) => (setKey(job, k, v), rerender()), redraw: () => rerender(), id: "job" };
+  /** What this job changes, as the server takes it. */
+  const changes = () => {
+    const out = {};
+    for (const k of ["resolution", "width", "height", "fps", "codec", "encoder", "rateMode", "crf", "videoKbps", "maxClipMB", "audioKbps", "musicKit", "musicRoundWin", "hideGame"])
+      if (JSON.stringify(job[k]) !== JSON.stringify(baseRecord[k])) out[k] = job[k];
+    const hud = {};
+    for (const k of Object.keys(baseRecord.hud)) if (job.hud[k] !== baseRecord.hud[k]) hud[k] = job.hud[k];
+    if (Object.keys(hud).length) out.hud = hud;
+    return out;
+  };
+  const count = () => {
+    const c = changes();
+    return Object.keys(c).filter((k) => k !== "hud").length + Object.keys(c.hud ?? {}).length;
+  };
+  const panel = (title = "Recording settings for this job") => {
+    const n = count();
+    return h(
+      "div",
+      { class: "job-rec" },
+      h(
+        "div",
+        { class: "job-head" },
+        h("strong", {}, title),
+        h("span", { class: "note" }, n ? `${plural(n, "setting")} changed from your saved settings, marked in orange` : "Same as your saved settings (Settings → Recording). Changes here are for this job only."),
+        h("div", { class: "grow" }),
+        h(
+          "button",
+          {
+            disabled: !n,
+            onclick: () => {
+              job = structuredClone(baseRecord);
+              jobCtx.r = job;
+              rerender();
+            },
+          },
+          "Reset to saved settings",
+        ),
+      ),
+      recordRows(jobCtx),
+      h("div", { class: "job-sub" }, "On screen in clips"),
+      hudRows(jobCtx),
+    );
+  };
+  return { changes, count, panel };
 }
 
 // ---------- settings view ----------
@@ -1393,9 +1558,210 @@ let botTest = null;
 
 let botFetch = null;
 
+/** The saved bot's state from /api/bot ({ host, bot, error }), refreshed while Settings is open. */
+let botView = null;
+/** What's typed into the bot panel's forms (kept across redraws; the password is dropped once sent). */
+const botForm = { account: "", password: "", code: "", steamId: "", authCode: "", shareCode: "", backfill: "" };
+/** The bot panel's last action: { pending } or { ok, text } / { error }. */
+let botAction = null;
+let botLogOpen = false;
+let botPoll = null;
+
+function botSaved() {
+  return JSON.stringify(draft.bot) === JSON.stringify(state.settings.settings.bot);
+}
+
+async function loadBot() {
+  botView = await api("GET", "/api/bot").catch((e) => ({ host: null, bot: null, error: e.message }));
+  redrawBotPanel();
+}
+
+/** Redraws only the bot panel, unless something in it has focus (someone is typing). */
+function redrawBotPanel() {
+  const el = document.getElementById("bot-panel");
+  if (!el) return;
+  if (el.contains(document.activeElement) && document.activeElement !== document.body && document.activeElement.tagName !== "BUTTON") return;
+  fill(el, botPanel());
+}
+
+function watchBot() {
+  const want = state.view === "settings" && state.settings?.settings.bot.enabled;
+  if (want && !botPoll) {
+    void loadBot();
+    botPoll = setInterval(() => (state.view === "settings" ? loadBot() : (clearInterval(botPoll), (botPoll = null))), 3000);
+  } else if (!want && botPoll) {
+    clearInterval(botPoll);
+    botPoll = null;
+  }
+}
+
+async function botDo(method, route, body, done) {
+  botAction = { pending: true };
+  redrawBotPanel();
+  try {
+    const out = await api("POST", "/api/bot/manage", { method, route, body });
+    botAction = done ? { ok: true, text: done(out) } : null;
+  } catch (e) {
+    botAction = { error: e.message };
+  }
+  await loadBot();
+}
+
+function botField(key, attrs = {}) {
+  return h("input", { type: "text", value: botForm[key], spellcheck: false, autocomplete: "off", oninput: (e) => (botForm[key] = e.target.value), ...attrs });
+}
+
+/** Logging in, players, older matches: works on the saved bot, Postplant's own or a connected one. */
+function botPanel() {
+  if (!botSaved()) return h("p", { class: "note" }, "Waiting for the settings to save…");
+  if (!botView) return h("p", { class: "note" }, "Checking the bot…");
+  const { host, bot, error } = botView;
+  const busy = botAction?.pending;
+  const out = [];
+  if (host && !host.running) out.push(h("div", { class: "row" }, h("span", { class: "bad" }, host.error ?? "The bot isn't running.")));
+  else if (!bot) out.push(h("div", { class: "row" }, error ? h("span", { class: "bad" }, error) : h("span", { class: "note" }, "Enter the bot's address and token to manage it here.")));
+  if (bot) {
+    const login = bot.login ?? { step: "idle" };
+    out.push(
+      h(
+        "div",
+        { class: "row" },
+        h("label", { class: "l" }, "Steam"),
+        bot.connected
+          ? h("span", { class: "ok" }, `Bot account logged in${bot.account ? ` (${bot.account})` : ""}${bot.accountInUse ? "; a game is running on it, so the bot waits" : ""}`)
+          : h("span", { class: "bad" }, bot.tokenIssue ? `Not logged in: ${bot.tokenIssue}` : "The bot account isn't logged in"),
+      ),
+    );
+    if (login.step === "code") {
+      out.push(
+        h(
+          "div",
+          { class: "row" },
+          h("label", { class: "l" }, "Steam Guard"),
+          botField("code", { placeholder: "5 characters", size: 8, maxlength: 5 }),
+          h("button", { disabled: busy, onclick: () => botDo("POST", "/api/login/code", { code: botForm.code }, () => ((botForm.code = ""), "Code sent")) }, "Send"),
+          h("button", { disabled: busy, onclick: () => botDo("POST", "/api/login/cancel") }, "Cancel"),
+          h("span", { class: login.wrong ? "bad" : "note" }, login.wrong ? "That code was wrong; try the newest one." : login.emailDomain ? `The code Steam emailed to …@${login.emailDomain}` : "The code from the Steam mobile app"),
+        ),
+      );
+    } else if (login.step === "working") {
+      out.push(h("div", { class: "row" }, h("span", { class: "note" }, "Logging in…")));
+    } else {
+      out.push(
+        h(
+          "div",
+          { class: "row" },
+          h("label", { class: "l" }, bot.connected ? "Log in again" : "Log in"),
+          botField("account", { placeholder: "Bot account name", size: 16 }),
+          botField("password", { type: "password", placeholder: "Password", size: 16 }),
+          h(
+            "button",
+            {
+              disabled: busy || !botForm.account.trim() || !botForm.password,
+              onclick: () => {
+                const password = botForm.password;
+                botForm.password = "";
+                botDo("POST", "/api/login", { accountName: botForm.account.trim(), password }, (r) => (r.login?.step === "code" ? "Steam wants a Steam Guard code" : "Logged in"));
+              },
+            },
+            "Log in",
+          ),
+          login.step === "error" ? h("span", { class: "bad" }, login.message) : h("span", { class: "note" }, "An alt account is best. The password goes to Steam only; the bot keeps a login token."),
+        ),
+      );
+    }
+
+    out.push(h("div", { class: "row" }, h("label", { class: "l" }, "Following"), bot.players.length ? null : h("span", { class: "note" }, "No one yet: add yourself below.")));
+    for (const p of bot.players) {
+      out.push(
+        h(
+          "div",
+          { class: "row bot-player" },
+          h("span", { class: "l" }),
+          h("code", {}, p.steamId),
+          p.backfilling ? h("span", { class: "note" }, "fetching older matches") : null,
+          p.error ? h("span", { class: "bad" }, p.error) : null,
+          h("button", { disabled: busy, title: "Stop following this player", onclick: () => confirm(`Stop following ${p.steamId}?`) && botDo("DELETE", `/api/players/${p.steamId}`) }, "Remove"),
+        ),
+      );
+    }
+    out.push(
+      h(
+        "div",
+        { class: "row" },
+        h("label", { class: "l" }, "Add a player"),
+        botField("steamId", { placeholder: "SteamID64 (7656…)", size: 17 }),
+        botField("authCode", { placeholder: "Auth code", size: 14 }),
+        botField("shareCode", { placeholder: "Recent share code CSGO-…", size: 24 }),
+        h(
+          "button",
+          {
+            disabled: busy || !botForm.steamId.trim() || !botForm.authCode.trim() || !botForm.shareCode.trim(),
+            onclick: () =>
+              botDo("POST", "/api/players", { steamId: botForm.steamId.trim(), authCode: botForm.authCode.trim(), shareCode: botForm.shareCode.trim() }, () => {
+                botForm.steamId = botForm.authCode = botForm.shareCode = "";
+                return "Player added";
+              }),
+          },
+          "Add",
+        ),
+      ),
+      h(
+        "div",
+        { class: "row" },
+        h(
+          "span",
+          { class: "note" },
+          "The auth code is under Steam Support → CS2 → match history; the share code comes from Watch → Your Matches in CS2. Use your own, or a friend's who agreed.",
+        ),
+      ),
+      h(
+        "div",
+        { class: "row" },
+        h("label", { class: "l" }, "Older matches"),
+        botField("backfill", { placeholder: "Share code of an older match", size: 30 }),
+        h(
+          "button",
+          {
+            disabled: busy || !botForm.backfill.trim(),
+            onclick: () => botDo("POST", "/api/backfill", { shareCode: botForm.backfill.trim() }, () => ((botForm.backfill = ""), "Fetching that match and every one after it")),
+          },
+          "Fetch from there",
+        ),
+      ),
+    );
+    const downloaded = bot.matches.filter((m) => m.status === "downloaded").length;
+    const waiting = bot.matches.filter((m) => m.status !== "downloaded" && m.status !== "expired" && m.status !== "failed").length;
+    out.push(
+      h(
+        "div",
+        { class: "row" },
+        h("label", { class: "l" }, "Matches"),
+        h("span", { class: "note" }, `${plural(downloaded, "demo")} downloaded${waiting ? `, ${waiting} waiting for Valve` : ""}${bot.lastPoll ? `; last check ${fmtDate(bot.lastPoll)}` : ""}`),
+        h("button", { disabled: busy, onclick: () => botDo("POST", "/api/check", {}, () => "Checking for new matches") }, "Check now"),
+      ),
+    );
+  }
+  if (botAction && !botAction.pending) out.push(h("div", { class: "row" }, botAction.error ? h("span", { class: "bad" }, botAction.error) : h("span", { class: "ok" }, botAction.text)));
+  if (host) {
+    const details = h(
+      "details",
+      { class: "bot-log", ontoggle: (e) => (botLogOpen = e.target.open) },
+      h("summary", {}, "Bot log"),
+      h("pre", {}, host.log.slice(-60).join("\n") || "(nothing yet)"),
+    );
+    details.open = botLogOpen;
+    out.push(details);
+  }
+  return out;
+}
+
 function botSection() {
   const b = draft.bot;
   const live = state.status?.bot;
+  const hosted = b.mode === "hosted";
+  const mode = (value, label) =>
+    h("label", { class: "check" }, h("input", { type: "radio", name: "bot-mode", checked: b.mode === value, onchange: () => ((botAction = null), (botView = null), set("bot.mode", value)) }), label);
   return h(
     "div",
     { class: "section" },
@@ -1403,65 +1769,87 @@ function botSection() {
     h(
       "p",
       { class: "hint" },
-      "Optional. Clips the matches the CS2 2D viewer's match bot downloads, also when it runs on another computer. Matches played after you turn Watch on are fetched and clipped automatically; older ones can be fetched below. The bot keeps its own copies.",
+      "Optional. Downloads your Premier and competitive demos as soon as Valve has them, with a Steam bot account, so Postplant can clip them. Matches played after you turn Watch on are clipped automatically. Postplant can run the bot itself while it's open, or connect to one running all the time in Docker (",
+      h("a", { href: "https://github.com/noman1000/cs2-match-bot", target: "_blank", rel: "noreferrer" }, "cs2-match-bot"),
+      ").",
     ),
     h("div", { class: "row" }, check("bot.enabled", "Use the match bot")),
     b.enabled
       ? [
-          h("div", { class: "row" }, h("label", { class: "l" }, "Address"), text("bot.url", { placeholder: "http://192.168.1.20:8730", class: "wide" })),
-          h("div", { class: "row" }, h("span", { class: "note" }, "The bot built into the 2D viewer app answers at http://127.0.0.1:8731 while the viewer is open.")),
-          h("div", { class: "row" }, h("label", { class: "l" }, "Bot token"), text("bot.token", { type: "password", placeholder: "BOT_TOKEN from the bot's .env", class: "wide" })),
-          h("div", { class: "row" }, h("span", { class: "note" }, "The same token the viewer uses for the bot (48 characters). Not a Steam Web API key.")),
-          h("div", { class: "row" }, check("bot.deleteDemos", "Delete fetched demos once they're clipped")),
-          h(
-            "div",
-            { class: "row" },
-            h("label", { class: "l" }, "Older matches"),
-            h("select", { id: "bot-older" }, [5, 10, 25, 100].map((n) => h("option", { value: n }, n === 100 ? "All" : `Newest ${n}`))),
-            h(
-              "button",
-              {
-                disabled: botFetch?.pending || JSON.stringify(draft.bot) !== JSON.stringify(state.settings.settings.bot),
-                title: "Waiting for the settings to save",
-                onclick: async () => {
-                  botFetch = { pending: true };
-                  renderSettings();
-                  botFetch = await api("POST", "/api/bot/fetch", { count: Number(document.getElementById("bot-older").value) }).catch((e) => ({ ok: false, error: e.message }));
-                  renderSettings();
-                },
-              },
-              botFetch?.pending ? "Fetching…" : "Fetch",
-            ),
-            botFetch && !botFetch.pending
-              ? botFetch.ok
-                ? h("span", { class: "ok" }, botFetch.fetched ? `${plural(botFetch.fetched, "match", "matches")} fetched: clip them under Demos` : "No older matches left to fetch")
-                : h("span", { class: "bad" }, botFetch.error)
-              : h("span", { class: "note" }, "matches played before Watch was on; they show up under Demos to clip"),
-          ),
-          h(
-            "div",
-            { class: "row" },
-            h(
-              "button",
-              {
-                onclick: async () => {
-                  botTest = { pending: true };
-                  renderSettings();
-                  botTest = await api("POST", "/api/bot/test", { url: b.url, token: b.token }).catch((e) => ({ ok: false, error: e.message }));
-                  renderSettings();
-                },
-                disabled: !b.url || !b.token || botTest?.pending,
-              },
-              botTest?.pending ? "Testing…" : "Test",
-            ),
-            botTest && !botTest.pending
-              ? botTest.ok
-                ? h("span", { class: "ok" }, `Connected: following ${plural(botTest.players, "player")}, ${plural(botTest.demos, "demo")} downloaded${botTest.connected ? "" : " (the bot isn't logged in to Steam right now)"}`)
-                : h("span", { class: "bad" }, botTest.error)
-              : live && !live.ok
-                ? h("span", { class: "bad" }, `Last check: ${live.error}`)
-                : null,
-          ),
+          h("div", { class: "row" }, mode("hosted", "Run it in Postplant"), mode("remote", "Connect to a bot (Docker, a server)")),
+          hosted
+            ? [
+                h("div", { class: "row" }, h("label", { class: "l" }, "Steam Web API key"), text("bot.apiKey", { type: "password", placeholder: "32 characters", class: "wide" })),
+                h(
+                  "div",
+                  { class: "row" },
+                  h(
+                    "span",
+                    { class: "note" },
+                    "From ",
+                    h("a", { href: "https://steamcommunity.com/dev/apikey", target: "_blank", rel: "noreferrer" }, "steamcommunity.com/dev/apikey"),
+                    " (any account that has spent $5 on Steam; it only reads match history). The bot runs while Postplant is open, also in the tray, and only this PC can reach it.",
+                  ),
+                ),
+                h("div", { class: "row" }, h("label", { class: "l" }, "Check every"), num("bot.pollMinutes", 2, 120), h("span", { class: "note" }, "minutes")),
+              ]
+            : [
+                h("div", { class: "row" }, h("label", { class: "l" }, "Address"), text("bot.url", { placeholder: "http://192.168.1.20:8730", class: "wide" })),
+                h("div", { class: "row" }, h("label", { class: "l" }, "Bot token"), text("bot.token", { type: "password", placeholder: "BOT_TOKEN from the bot's .env", class: "wide" })),
+                h("div", { class: "row" }, h("span", { class: "note" }, "The install script prints both (48-character token). Not a Steam Web API key.")),
+                h(
+                  "div",
+                  { class: "row" },
+                  h(
+                    "button",
+                    {
+                      onclick: async () => {
+                        botTest = { pending: true };
+                        renderSettings();
+                        botTest = await api("POST", "/api/bot/test", { url: b.url, token: b.token }).catch((e) => ({ ok: false, error: e.message }));
+                        renderSettings();
+                      },
+                      disabled: !b.url || !b.token || botTest?.pending,
+                    },
+                    botTest?.pending ? "Testing…" : "Test",
+                  ),
+                  botTest && !botTest.pending
+                    ? botTest.ok
+                      ? h("span", { class: "ok" }, `Connected: following ${plural(botTest.players, "player")}, ${plural(botTest.demos, "demo")} downloaded${botTest.connected ? "" : " (the bot isn't logged in to Steam right now)"}`)
+                      : h("span", { class: "bad" }, botTest.error)
+                    : live && !live.ok
+                      ? h("span", { class: "bad" }, `Last check: ${live.error}`)
+                      : null,
+                ),
+                h(
+                  "div",
+                  { class: "row" },
+                  h("label", { class: "l" }, "Older demos"),
+                  h("select", { id: "bot-older" }, [5, 10, 25, 100].map((n) => h("option", { value: n }, n === 100 ? "All" : `Newest ${n}`))),
+                  h(
+                    "button",
+                    {
+                      disabled: botFetch?.pending || !botSaved(),
+                      title: "Waiting for the settings to save",
+                      onclick: async () => {
+                        botFetch = { pending: true };
+                        renderSettings();
+                        botFetch = await api("POST", "/api/bot/fetch", { count: Number(document.getElementById("bot-older").value) }).catch((e) => ({ ok: false, error: e.message }));
+                        renderSettings();
+                      },
+                    },
+                    botFetch?.pending ? "Fetching…" : "Fetch",
+                  ),
+                  botFetch && !botFetch.pending
+                    ? botFetch.ok
+                      ? h("span", { class: "ok" }, botFetch.fetched ? `${plural(botFetch.fetched, "match", "matches")} fetched: clip them under Demos` : "No older matches left to fetch")
+                      : h("span", { class: "bad" }, botFetch.error)
+                    : h("span", { class: "note" }, "demos the bot has from before Watch was on; they show up under Demos to clip"),
+                ),
+              ],
+          h("div", { class: "row" }, check("bot.deleteDemos", hosted ? "Delete demos once they're clipped" : "Delete fetched demos once they're clipped (the bot keeps its copy)")),
+          hosted ? h("div", { class: "row" }, h("span", { class: "note" }, "Demos the bot downloads, older ones too, show up under Demos.")) : null,
+          h("div", { id: "bot-panel", class: "bot-panel" }, botPanel()),
         ]
       : null,
   );
@@ -1483,6 +1871,7 @@ function renderSettings() {
   const checks = state.settings.checks;
   const dirty = JSON.stringify(draft) !== JSON.stringify(state.settings.settings);
   if (dirty && !saving.error) scheduleSave();
+  queueMicrotask(watchBot);
   fill(view, 
     h("h2", {}, "Settings"),
     h("p", { class: "sub" }, "Saved to config.json in the app's settings folder."),
@@ -1617,7 +2006,7 @@ function renderSettings() {
               resetArmed = false;
               const keep = draft.bot;
               draft = structuredClone(state.settings.defaults);
-              draft.bot = { ...draft.bot, enabled: keep.enabled, url: keep.url, token: keep.token };
+              draft.bot = { ...draft.bot, enabled: keep.enabled, mode: keep.mode, apiKey: keep.apiKey, url: keep.url, token: keep.token };
               renderSettings();
             },
           },

@@ -1,9 +1,11 @@
-// Optional link to the match bot (the one the CS2 2D viewer sets up): new matches it has downloaded
-// are fetched into a folder of their own, which the watcher then clips like any other demo folder.
+// Optional link to the match bot (github.com/noman1000/cs2-match-bot): either one Postplant runs
+// itself (bot-host.ts) or one running elsewhere, reached by address and token. New matches it has
+// downloaded land in a folder of their own, which the watcher then clips like any other demo folder.
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { botHost } from "./bot-host.ts";
 import { DATA, type Config } from "./config.ts";
 
 export interface BotMatch {
@@ -27,17 +29,48 @@ export interface BotStatus {
 export const BOT_DEMOS = path.join(DATA, "bot-demos");
 
 export function botEnabled(cfg: Config): boolean {
-  return cfg.bot.enabled && !!cfg.bot.url && !!cfg.bot.token;
+  if (!cfg.bot.enabled) return false;
+  return cfg.bot.mode === "hosted" ? !!cfg.bot.apiKey.trim() : !!cfg.bot.url && !!cfg.bot.token;
+}
+
+export interface BotLink {
+  url: string;
+  token: string;
+}
+
+/** Where to reach the bot the settings point at. Throws a readable error when it can't be reached. */
+export function botLink(cfg: Config): BotLink {
+  if (cfg.bot.mode !== "hosted") return { url: cfg.bot.url, token: cfg.bot.token };
+  const link = botHost.link();
+  if (!link) throw new Error(botHost.status().error ?? "The match bot in Postplant isn't running.");
+  return link;
+}
+
+/** What Postplant runs the bot with, when it runs it; null when it doesn't. */
+export function hostSettings(cfg: Config): { apiKey: string; pollMinutes: number; demosDir: string } | null {
+  if (!cfg.bot.enabled || cfg.bot.mode !== "hosted") return null;
+  return { apiKey: cfg.bot.apiKey, pollMinutes: cfg.bot.pollMinutes, demosDir: BOT_DEMOS };
 }
 
 function base(url: string): string {
   return url.trim().replace(/\/+$/, "");
 }
 
-async function call(url: string, token: string, route: string, timeoutMs = 10_000): Promise<Response> {
+interface CallOptions {
+  method?: string;
+  body?: unknown;
+  timeoutMs?: number;
+}
+
+async function call({ url, token }: BotLink, route: string, { method = "GET", body, timeoutMs = 10_000 }: CallOptions = {}): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(`${base(url)}${route}`, { headers: { Authorization: `Bearer ${token.trim()}` }, signal: AbortSignal.timeout(timeoutMs) });
+    res = await fetch(`${base(url)}${route}`, {
+      method,
+      headers: { Authorization: `Bearer ${token.trim()}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
   } catch (e) {
     const cause = (e as { cause?: { code?: string } }).cause?.code;
     throw new Error(`Can't reach the bot at ${base(url)}${cause ? ` (${cause})` : ""}. Is it running, and is the address right?`);
@@ -47,12 +80,25 @@ async function call(url: string, token: string, route: string, timeoutMs = 10_00
     const hint = /^[0-9A-F]{32}$/.test(token.trim()) ? " That looks like a Steam Web API key; the bot wants its own BOT_TOKEN." : "";
     throw new Error(`The bot refused the token.${hint}`);
   }
-  if (!res.ok) throw new Error(`The bot answered ${res.status} for ${route}.`);
+  if (!res.ok) {
+    const said = ((await res.json().catch(() => null)) as { error?: string } | null)?.error;
+    throw new Error(said ?? `The bot answered ${res.status} for ${route}.`);
+  }
   return res;
 }
 
-export async function botStatus(url: string, token: string): Promise<BotStatus> {
-  return (await (await call(url, token, "/api/status")).json()) as BotStatus;
+export async function botStatus(link: BotLink): Promise<BotStatus> {
+  return (await (await call(link, "/api/status")).json()) as BotStatus;
+}
+
+/** The bot routes Settings may use to manage it (logging in, players, backfill, check now). */
+const MANAGE = [/^POST \/api\/check$/, /^POST \/api\/players$/, /^DELETE \/api\/players\/\d{17}$/, /^POST \/api\/backfill$/, /^POST \/api\/login(\/code|\/cancel)?$/];
+
+/** Passes one management request from Settings on to the bot and returns its answer. */
+export async function manageBot(cfg: Config, method: string, route: string, body: unknown): Promise<unknown> {
+  if (!MANAGE.some((re) => re.test(`${method} ${route}`))) throw new Error("Not a bot management request.");
+  // A password login waits for Steam, which can take a while.
+  return (await call(botLink(cfg), route, { method, body: body ?? {}, timeoutMs: 60_000 })).json();
 }
 
 /**
@@ -60,7 +106,8 @@ export async function botStatus(url: string, token: string): Promise<BotStatus> 
  * Returns the match ids fetched; each file's date is set to when the match was played.
  */
 export async function fetchNewBotDemos(cfg: Config, since: number, fetched: Set<string>, log: (s: string) => void, limit = Infinity): Promise<string[]> {
-  const status = await botStatus(cfg.bot.url, cfg.bot.token);
+  const link = botLink(cfg);
+  const status = await botStatus(link);
   const got: string[] = [];
   const matches = status.matches
     .filter((m) => m.status === "downloaded" && !fetched.has(m.matchId) && m.matchTime && m.matchTime >= since)
@@ -70,8 +117,13 @@ export async function fetchNewBotDemos(cfg: Config, since: number, fetched: Set<
     fs.mkdirSync(BOT_DEMOS, { recursive: true });
     const name = (m.name ?? `match_${m.matchId}.dem`).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
     const file = path.join(BOT_DEMOS, name);
+    // The bot Postplant runs saves its demos right here; so may a bot sharing this folder.
+    if (m.size && fs.existsSync(file) && fs.statSync(file).size === m.size) {
+      got.push(m.matchId);
+      continue;
+    }
     log(`match bot: fetching ${name}`);
-    const res = await call(cfg.bot.url, cfg.bot.token, `/api/demos/${m.matchId}`, 600_000);
+    const res = await call(link, `/api/demos/${m.matchId}`, { timeoutMs: 600_000 });
     if (!res.body) throw new Error("The bot sent an empty demo.");
     await pipeline(Readable.fromWeb(res.body as never), fs.createWriteStream(file + ".part"));
     fs.renameSync(file + ".part", file);

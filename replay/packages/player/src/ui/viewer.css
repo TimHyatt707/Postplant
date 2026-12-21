@@ -596,3 +596,39 @@
 @media (max-width: 1200px) { .cs2v-duel-hero { grid-template-columns: 1fr; } .cs2v-duel-hero-tiles { grid-template-columns: repeat(3, 1fr); } .cs2v-howto-body { grid-template-columns: 1fr; } }
 
 .cs2v-duel-tags span.warn { background: rgba(255, 77, 77, 0.16); color: #ff9a90; }
+
+/* ---------- Clipping on the timeline ---------- */
+.cs2v-track-range { position: absolute; top: 3px; height: 16px; border-radius: 4px; pointer-events: none; background: rgba(245, 165, 36, 0.22); border: 1px solid rgba(245, 165, 36, 0.7); box-sizing: border-box; }
+.cs2v-track-range.ct { background: rgba(77, 163, 255, 0.22); border-color: rgba(77, 163, 255, 0.7); }
+.cs2v-track-range.marking { background: repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.18) 0 5px, rgba(255, 255, 255, 0.06) 5px 10px); border: 1px dashed rgba(255, 255, 255, 0.75); }
+.cs2v-clip-note { color: var(--muted); font-size: 12px; }
+.cs2v-clip-tray { position: absolute; right: 310px; bottom: 182px; z-index: 6; width: 320px; max-height: 46vh; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--glass-strong); border: 1px solid var(--edge-strong); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5); backdrop-filter: blur(16px); animation: cs2v-fade 0.12s ease-out; }
+@media (max-width: 1100px) { .cs2v-clip-tray { right: 8px; } }
+.cs2v-clip-head { display: flex; align-items: baseline; gap: 8px; }
+.cs2v-clip-head strong { font: 700 15px/1 var(--cond); letter-spacing: 0.1em; text-transform: uppercase; }
+.cs2v-clip-head span { color: var(--muted); flex: 1; }
+.cs2v-clip-clear { color: var(--muted); background: none; border: none; cursor: pointer; font: inherit; }
+.cs2v-clip-clear:hover { color: #fff; }
+.cs2v-clip-hint { margin: 0; color: var(--muted); font-size: 12px; }
+.cs2v-clip-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.cs2v-clip-list li { display: flex; align-items: center; gap: 4px; }
+.cs2v-clip-row { flex: 1; display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; border: none; background: rgba(255, 255, 255, 0.03); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.cs2v-clip-row:hover { background: rgba(255, 255, 255, 0.08); }
+.cs2v-clip-round { font: 600 13px/1 var(--cond); color: var(--muted); min-width: 30px; }
+.cs2v-clip-who { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs2v-clip-who.t { color: var(--t); }
+.cs2v-clip-who.ct { color: var(--ct); }
+.cs2v-clip-len { font-variant-numeric: tabular-nums; color: var(--muted); }
+.cs2v-clip-x { width: 26px; height: 26px; border-radius: 7px; border: none; background: none; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; }
+.cs2v-clip-x:hover { color: #fff; background: rgba(255, 77, 94, 0.25); }
+.cs2v-clip-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Selected player's kills, death and ace on the round strip */
+.cs2v-rounds.marked { padding: 9px 0 7px; }
+.cs2v-round-dots { position: absolute; left: 0; right: 0; bottom: -6px; display: flex; justify-content: center; gap: 2px; pointer-events: none; }
+.cs2v-round-dots b { width: 5px; height: 5px; border-radius: 50%; box-shadow: 0 0 0 1px #0b0e14; }
+.cs2v-round-dots b.kill { background: var(--green); }
+.cs2v-round-dots b.death { background: var(--red); }
+.cs2v-round-ace { position: absolute; top: -10px; left: 50%; transform: translateX(-50%); font: normal 700 15px/1 system-ui, sans-serif; pointer-events: none; text-shadow: 0 0 6px currentColor, 0 1px 0 #0b0e14; }
+.cs2v-round-ace.t { color: var(--t); }
+.cs2v-round-ace.ct { color: var(--ct); }

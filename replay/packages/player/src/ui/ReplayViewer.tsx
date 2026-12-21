@@ -19,6 +19,8 @@ import { Scoreboard } from "./Scoreboard";
 import { HeatmapFilters, HeatmapRounds } from "./HeatmapPanel";
 import { defaultHeatFilter, heatPoints, type HeatFilter } from "../heatmap";
 import { ArrowLeft, Insight, Keyboard, Stats } from "./icons";
+import { ClipTray } from "./ClipTray";
+import { clipAround, clipBetween, type ReplayClip } from "../clips";
 import "@fontsource/barlow-condensed/500.css";
 import "@fontsource/barlow-condensed/600.css";
 import "@fontsource/barlow-condensed/700.css";
@@ -36,9 +38,16 @@ export interface ReplayViewerProps {
   initialTick?: number;
   initialSteamId?: string;
   onClipMoment?: (tick: number, steamid: string) => void;
+  /**
+   * Turns on clipping on the timeline: C marks where a clip starts and ends for the selected player.
+   * Called with the marked clips when the user records them or takes them to the highlights editor.
+   */
+  onClips?: (clips: ReplayClip[], action: "record" | "highlights") => void;
+  /** Seconds before and after the moment for "Clip this moment" (default 4 and 2). */
+  clipPadding?: { before: number; after: number };
 }
 
-export function ReplayViewer({ replay, title, onClose, actions, initialTick, initialSteamId, onClipMoment }: ReplayViewerProps) {
+export function ReplayViewer({ replay, title, onClose, actions, initialTick, initialSteamId, onClipMoment, onClips, clipPadding }: ReplayViewerProps) {
   const map = useMemo(() => getMap(replay.meta.map), [replay]);
   const clock = useMemo(() => {
     const first = replay.rounds[0];
@@ -61,6 +70,60 @@ export function ReplayViewer({ replay, title, onClose, actions, initialTick, ini
   const points = useMemo(() => (heatOn ? heatPoints(replay, heatFilter) : []), [heatOn, heatFilter, replay]);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const tick = useClockTick(clock);
+  const [clips, setClips] = useState<ReplayClip[]>([]);
+  /** Where the clip being marked starts. */
+  const [markIn, setMarkIn] = useState<number | null>(null);
+  const nextClip = useRef(1);
+  const [clipNote, setClipNote] = useState("");
+
+  /** C: start a clip here, or end the one being marked here. */
+  const markClip = () => {
+    if (!onClips) return;
+    if (selected < 0) {
+      setClipNote("Select a player first: clips are recorded from their point of view.");
+      return;
+    }
+    const now = Math.round(clock.tick);
+    if (markIn === null) {
+      if (!clipBetween(replay, now, now)) {
+        setClipNote("Clips can only be marked during a round.");
+        return;
+      }
+      setClipNote("");
+      setMarkIn(now);
+      return;
+    }
+    const range = clipBetween(replay, markIn, now);
+    setMarkIn(null);
+    if (range) addClip(range);
+  };
+
+  /** "Clip this moment": a padded clip around now, straight to the tray. */
+  const clipMoment = () => {
+    if (selected < 0) return;
+    const range = clipAround(replay, Math.round(clock.tick), clipPadding?.before ?? 4, clipPadding?.after ?? 2);
+    if (!range) {
+      setClipNote("Clips can only be made during a round.");
+      return;
+    }
+    setClipNote("");
+    addClip(range);
+  };
+
+  const addClip = (range: { round: number; startTick: number; endTick: number }) => {
+    const team = viewStateAt(replay, range.startTick).frames.find((f) => f.index === selected)?.team ?? 0;
+    const steamid = replay.players[selected].steamid;
+    setClips((list) =>
+      // The same stretch for the same player twice would record the same clip twice.
+      list.some((c) => c.steamid === steamid && c.startTick === range.startTick && c.endTick === range.endTick)
+        ? list
+        : [...list, { id: nextClip.current++, steamid, player: selected, team, ...range }].sort(
+        (a, b) => a.startTick - b.startTick,
+      ),
+    );
+  };
+  const keys = useRef({ markClip, cancelMark: () => setMarkIn(null) });
+  keys.current = { markClip, cancelMark: () => setMarkIn(null) };
 
   useEffect(() => {
     if (!hostRef.current || !map) return;
@@ -149,7 +212,12 @@ export function ReplayViewer({ replay, title, onClose, actions, initialTick, ini
           clock.pause();
           setDuelsOn((v) => !v);
           break;
+        case "c":
+        case "C":
+          keys.current.markClip();
+          break;
         case "Escape":
+          keys.current.cancelMark();
           setDuelsOn(false);
           setEcoOn(false);
           setInsOn(false);
@@ -265,6 +333,7 @@ export function ReplayViewer({ replay, title, onClose, actions, initialTick, ini
           <div><kbd>↑</kbd><kbd>↓</kbd> speed</div>
           <div><kbd>,</kbd><kbd>.</kbd> step</div>
           <div><kbd>[</kbd><kbd>]</kbd> previous / next round</div>
+          {onClips && <div><kbd>C</kbd> start / end a clip for the selected player</div>}
           <div><kbd>I</kbd> match insights</div>
           <div><kbd>E</kbd> economy</div>
           <div><kbd>D</kbd> duels</div>
@@ -321,7 +390,35 @@ export function ReplayViewer({ replay, title, onClose, actions, initialTick, ini
               onClose={closeDuel}
             />
           )}
-          <Timeline replay={replay} clock={clock} state={state} playing={clock.playing} speed={clock.speed} onChange={refresh}>
+          {onClips && (clips.length > 0 || markIn !== null) && (
+            <ClipTray
+              replay={replay}
+              clips={clips}
+              marking={markIn}
+              onSeek={(c) => {
+                clock.seek(c.startTick);
+                setSelected(c.player);
+                refresh();
+              }}
+              onRemove={(c) => setClips((list) => list.filter((x) => x.id !== c.id))}
+              onClear={() => setClips([])}
+              onRecord={() => (clock.pause(), refresh(), onClips(clips, "record"))}
+              onHighlights={() => (clock.pause(), refresh(), onClips(clips, "highlights"))}
+            />
+          )}
+          <Timeline
+            replay={replay}
+            clock={clock}
+            state={state}
+            playing={clock.playing}
+            speed={clock.speed}
+            onChange={refresh}
+            player={selected}
+            ranges={[
+              ...clips.map((c) => ({ startTick: c.startTick, endTick: c.endTick, team: c.team })),
+              ...(markIn !== null ? [{ startTick: Math.min(markIn, tick), endTick: Math.max(markIn, tick), marking: true }] : []),
+            ]}
+          >
             <button className={`cs2v-dock-btn primary${board ? " on" : ""}`} onClick={() => setBoard((b) => !b)} title="Player stats (hold Tab)">
               <Stats /> Player stats <kbd>Tab</kbd>
             </button>
@@ -337,14 +434,26 @@ export function ReplayViewer({ replay, title, onClose, actions, initialTick, ini
             <button className="cs2v-dock-btn" onClick={() => setHeatOn(true)} title="Kill and death heatmaps (H)">
               Heatmap
             </button>
-            {onClipMoment && (
+            {onClips && (
+              <button
+                className={`cs2v-dock-btn accent${markIn !== null ? " on" : ""}`}
+                onClick={markClip}
+                title={selected < 0 ? "Select a player to clip from their point of view" : "Mark where a clip starts, then where it ends (C)"}
+              >
+                {markIn === null ? "Start clip" : "End clip"} <kbd>C</kbd>
+              </button>
+            )}
+            {onClips && clipNote && <span className="cs2v-clip-note" role="status">{clipNote}</span>}
+            {(onClips || onClipMoment) && (
               <button
                 className="cs2v-dock-btn accent"
                 disabled={selected < 0}
+                title={onClips ? "Add a clip around this moment to the clip tray" : undefined}
                 onClick={() => {
+                  if (onClips) return clipMoment();
                   clock.pause();
                   refresh();
-                  onClipMoment(Math.round(clock.tick), replay.players[selected].steamid);
+                  onClipMoment?.(Math.round(clock.tick), replay.players[selected].steamid);
                 }}
               >
                 {selected < 0 ? "Select a player to clip" : "Clip this moment"}

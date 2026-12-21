@@ -9,6 +9,7 @@ import { NetCon, sleep } from "./netcon.ts";
 import { customArgsProblem, sizeVideoKbps, videoArgs, type EncodeInfo } from "./encode.ts";
 import { demoPlayedAt } from "./parse.ts";
 import { hideGame, type GameHider } from "./hide.ts";
+import { windowedVideoConfig } from "./video-config.ts";
 
 const DEFAULT_CS2 = path.join(CS2_DIR, "game/bin/win64/cs2.exe");
 
@@ -44,6 +45,29 @@ function backupVideoConfigs(): Map<string, Buffer> {
   return new Map(videoConfigs().map((f) => [f, fs.readFileSync(f)]));
 }
 
+/** Video settings changed for a hidden recording and not yet put back (survives a crash or a killed service). */
+const PENDING_VIDEO = path.join(DATA, "cs2-video-to-restore.json");
+
+/** Switches every video settings file to a borderless window, after saving the originals to put back. */
+function useWindowedVideoConfigs(saved: Map<string, Buffer>, size: { width: number; height: number }): void {
+  fs.mkdirSync(path.dirname(PENDING_VIDEO), { recursive: true });
+  fs.writeFileSync(PENDING_VIDEO, JSON.stringify(Object.fromEntries([...saved].map(([f, data]) => [f, data.toString("base64")])), null, 2));
+  for (const [f, data] of saved) fs.writeFileSync(f, windowedVideoConfig(data.toString("utf8"), size.width, size.height));
+}
+
+/** Puts back video settings left switched by a recording that didn't finish. */
+function restorePendingVideoConfigs(log: Log): void {
+  if (!fs.existsSync(PENDING_VIDEO)) return;
+  try {
+    const pending = JSON.parse(fs.readFileSync(PENDING_VIDEO, "utf8")) as Record<string, string>;
+    restoreVideoConfigs(new Map(Object.entries(pending).map(([f, b64]) => [f, Buffer.from(b64, "base64")])), log);
+  } catch (e) {
+    log(`couldn't put CS2's video settings back: ${(e as Error).message}`);
+    return;
+  }
+  fs.rmSync(PENDING_VIDEO, { force: true });
+}
+
 function restoreVideoConfigs(saved: Map<string, Buffer>, log: Log): void {
   for (const [f, data] of saved) {
     if (!fs.existsSync(f) || !fs.readFileSync(f).equals(data)) {
@@ -61,12 +85,18 @@ export function cs2Running(): boolean {
   }
 }
 
+/** The window size for a hidden recording: the recording size, or the game's own. */
+function hiddenSize(opts: RecordOptions, steamid?: string): { width: number; height: number } {
+  return opts.resolution === "fixed" ? { width: opts.width, height: opts.height } : (gameResolution(steamid) ?? { width: 1920, height: 1080 });
+}
+
 function launch(opts: RecordOptions, cs2Exe: string, log: Log, steamid?: string): void {
   const dir = hlaeDir(opts);
   const args = ["-steam", "-insecure", "-novid", "-console", `-netconport ${opts.netconPort}`];
   if (opts.hideGame) {
-    // Hidden: a borderless window that can sit off-screen (fullscreen can't be moved away).
-    const size = opts.resolution === "fixed" ? { width: opts.width, height: opts.height } : (gameResolution(steamid) ?? { width: 1920, height: 1080 });
+    // Hidden: a borderless window that can sit off-screen (fullscreen can't be moved away). CS2 also
+    // reads fullscreen from its video settings, so those are switched to the same window first.
+    const size = hiddenSize(opts, steamid);
     args.push("-windowed", "-noborder", `-w ${size.width}`, `-h ${size.height}`);
   } else if (opts.resolution === "fixed") args.push("-fullscreen", `-w ${opts.width}`, `-h ${opts.height}`);
   if (opts.launchOptions.trim()) args.push(opts.launchOptions.trim());
@@ -378,6 +408,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
   if (opts.launchOptions.includes('"')) throw new Error("Extra launch options can't contain double quotes.");
 
   const con = new NetCon(opts.netconPort);
+  if (!cs2Running()) restorePendingVideoConfigs(log);
   const saved = backupVideoConfigs();
   // Reuse a CS2 that is already listening on our console port (handy while developing); otherwise start one.
   let launched = false;
@@ -389,6 +420,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
   } catch {
     if (cs2Running()) throw new Error("CS2 is running without HLAE's console port: close it first");
     if (opts.hideGame) {
+      useWindowedVideoConfigs(saved, hiddenSize(opts, (plan as { linkedSteamId?: string }).linkedSteamId));
       hider = await hideGame(log);
       log("hiding CS2 while it records (off-screen, muted in Windows)");
     }
@@ -398,6 +430,10 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
       await waitForGame(con, log);
     } catch (e) {
       await hider?.stop();
+      if (!cs2Running()) {
+        restoreVideoConfigs(saved, log);
+        fs.rmSync(PENDING_VIDEO, { force: true });
+      }
       throw e;
     }
   }
@@ -561,12 +597,16 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
         log("couldn't set CS2's settings back; they will be on the next recording");
       }
     }
-    // Window and Windows mixer back before CS2 quits (Windows remembers an app's mute).
-    if (hider) await hider.stop();
+    // Unmute before CS2 quits (Windows remembers an app's mute), but keep it off-screen and out of
+    // focus until it has closed.
+    if (hider && launched) await hider.quitting();
+    else if (hider) await hider.stop();
     if (launched) {
       con.send("quit");
       for (let i = 0; i < 60 && cs2Running(); i++) await sleep(1000);
+      await hider?.stop();
       restoreVideoConfigs(saved, log);
+      if (!cs2Running()) fs.rmSync(PENDING_VIDEO, { force: true });
     }
     con.close();
     if (tempDemo) fs.rmSync(tempDemo, { force: true });

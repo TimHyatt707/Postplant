@@ -1,7 +1,8 @@
 // "Hide CS2 while recording": a small Windows helper that keeps CS2's window off-screen and out of
 // the way of focus, and mutes CS2 in the Windows volume mixer. HLAE records the game's own mix, so
-// clips keep their sound. Everything it changed is put back when it's told to stop (its stdin
-// closes), which the recorder does before CS2 quits; it also stops if the service dies.
+// clips keep their sound. Before CS2 quits the recorder tells it so ("quitting"): it unmutes CS2
+// then (Windows remembers an app's mute) but keeps it hidden and out of focus until it has closed.
+// When told to stop (its stdin closes, also if the service dies) it puts everything back.
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -179,9 +180,17 @@ namespace Democlip {
       AttachThreadInput(me, fgThread, false);
     }
 
-    static void Restore() {
+    /** Set when CS2 is about to quit: unmute now, but keep it hidden and out of focus until it's gone. */
+    static volatile bool quitting = false;
+
+    static void Unmute() {
       Guid ctx = Guid.Empty;
       foreach (var v in muted) { try { v.SetMute(false, ref ctx); } catch {} }
+      muted.Clear();
+    }
+
+    static void Restore() {
+      Unmute();
       foreach (var kv in styled) { try { SetWindowLongPtr(kv.Key, GWL_EXSTYLE, new IntPtr(kv.Value)); } catch {} }
       foreach (var kv in moved) { try { SetWindowPos(kv.Key, IntPtr.Zero, kv.Value.Left, kv.Value.Top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); } catch {} }
     }
@@ -190,18 +199,28 @@ namespace Democlip {
       IntPtr previous = GetForegroundWindow();
       var started = DateTime.UtcNow;
       bool stop = false;
-      var reader = new Thread(() => { try { while (Console.In.ReadLine() != null) {} } catch {} stop = true; });
+      var reader = new Thread(() => {
+        try { string line; while ((line = Console.In.ReadLine()) != null) if (line == "quitting") quitting = true; } catch {}
+        stop = true;
+      });
       reader.IsBackground = true;
       reader.Start();
       Console.WriteLine("ready");
+      bool unmuted = false;
       while (!stop) {
         try {
+          if (quitting && !unmuted) {
+            // Windows remembers an app's mute, so it has to be undone while CS2 still runs.
+            Unmute();
+            unmuted = true;
+            Console.WriteLine("unmuted");
+          }
           var pids = Cs2Pids();
           if (pids.Count > 0) {
             HideWindows(pids);
-            MuteSessions(pids);
-            // CS2 takes focus while it starts; hand it back to what the player was using.
-            if ((DateTime.UtcNow - started).TotalSeconds < 120) GiveFocusBack(pids, previous);
+            if (!quitting) MuteSessions(pids);
+            // CS2 takes focus while it starts and again while it closes; hand it back to what the player was using.
+            if (quitting || (DateTime.UtcNow - started).TotalSeconds < 120) GiveFocusBack(pids, previous);
           }
         } catch (Exception e) { Console.WriteLine("error " + e.Message); }
         Thread.Sleep(250);
@@ -214,7 +233,9 @@ namespace Democlip {
 `;
 
 export interface GameHider {
-  /** Puts the window and the mixer back; resolves once done (or after a few seconds). */
+  /** CS2 is about to quit: unmutes it now, but keeps it hidden and out of focus until stop(). */
+  quitting(): Promise<void>;
+  /** Unmutes CS2 and puts its window back; resolves once done (or after a few seconds). */
   stop(): Promise<void>;
 }
 
@@ -240,6 +261,11 @@ export async function hideGame(log: (s: string) => void): Promise<GameHider> {
   for (let i = 0; i < 60 && !out.includes("ready") && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 250));
   if (!out.includes("ready")) log("hide CS2: the helper didn't start; CS2 will show as usual");
   return {
+    async quitting() {
+      if (child.exitCode !== null) return;
+      child.stdin!.write("quitting\n");
+      for (let i = 0; i < 20 && !out.includes("unmuted") && child.exitCode === null; i++) await new Promise((r) => setTimeout(r, 100));
+    },
     async stop() {
       child.stdin!.end();
       await Promise.race([exited, new Promise((r) => setTimeout(r, 8000))]);

@@ -117,12 +117,18 @@ export interface Config {
   bot: BotOptions;
 }
 
-/** Optional link to the match bot the CS2 2D viewer sets up. */
+/** Optional link to the match bot (github.com/noman1000/cs2-match-bot). */
 export interface BotOptions {
   enabled: boolean;
-  /** The bot's API, e.g. http://192.168.1.20:8730 (or http://127.0.0.1:8731 for the viewer's built-in bot). */
+  /** hosted: Postplant runs the bot itself. remote: connect to a bot running elsewhere (Docker, a server). */
+  mode: "hosted" | "remote";
+  /** hosted: the Steam Web API key the bot finds new matches with. */
+  apiKey: string;
+  /** hosted: minutes between the bot's checks for new matches. */
+  pollMinutes: number;
+  /** remote: the bot's API, e.g. http://192.168.1.20:8730. */
   url: string;
-  /** The bot's BOT_TOKEN. */
+  /** remote: the bot's BOT_TOKEN. */
   token: string;
   /** Delete a demo fetched from the bot once its clips are recorded (the bot keeps its own copy). */
   deleteDemos: boolean;
@@ -272,6 +278,9 @@ const DEFAULTS: Config = {
   },
   bot: {
     enabled: false,
+    mode: "hosted",
+    apiKey: "",
+    pollMinutes: 10,
     url: "",
     token: "",
     deleteDemos: false,
@@ -298,8 +307,16 @@ export function readSettings(file = CONFIG_FILE): Config {
     include: { ...DEFAULTS.include, ...raw.include },
     record: readRecord(raw.record),
     watch: { ...DEFAULTS.watch, ...raw.watch },
-    bot: { ...DEFAULTS.bot, ...raw.bot },
+    bot: readBot(raw.bot),
   };
+}
+
+function readBot(raw: Partial<BotOptions> | undefined): BotOptions {
+  const bot = { ...DEFAULTS.bot, ...raw };
+  // Settings from before Postplant could run the bot: a bot that was set up was one to connect to.
+  if (!raw?.mode && (raw?.url || raw?.token)) bot.mode = "remote";
+  if (bot.mode !== "hosted" && bot.mode !== "remote") bot.mode = DEFAULTS.bot.mode;
+  return bot;
 }
 
 function readRecord(raw: (Partial<RecordOptions> & { hideDemoUi?: boolean }) | undefined): RecordOptions {
