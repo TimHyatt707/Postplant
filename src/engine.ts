@@ -10,7 +10,8 @@ import { demoMap, demoPlayedAt } from "./parse.ts";
 import { cs2Running, recordPlan, readLibraryIndex, type ClipRecord } from "./record.ts";
 import { editedClip, type Clip, type ClipEdit } from "./highlights.ts";
 import { APP_KIND, APP_VERSION, canSelfUpdate, installApp, latestApp, type AppRelease } from "./update.ts";
-import { BOT_DEMOS, botEnabled, fetchNewBotDemos } from "./bot.ts";
+import { BOT_DEMOS, botEnabled, fetchNewBotDemos, hostSettings } from "./bot.ts";
+import { botHost } from "./bot-host.ts";
 import { adoptCarriedOverJobs } from "./carry-over.ts";
 
 
@@ -317,6 +318,7 @@ export class Engine extends EventEmitter {
     this.cfg = loadConfig();
     this.log("settings saved");
     if (!botEnabled(this.cfg)) this.setStatus({ bot: null });
+    void botHost.sync(hostSettings(this.cfg));
     this.setStatus({ hlae: this.localHlae(this.status.hlae) });
     this.poke();
   }
@@ -570,6 +572,7 @@ export class Engine extends EventEmitter {
   }
 
   async run(): Promise<never> {
+    await botHost.sync(hostSettings(this.cfg));
     let nextCheck = 0;
     for (;;) {
       if (!this.busy && Date.now() >= this.nextAppCheck) await this.checkApp();

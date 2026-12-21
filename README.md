@@ -15,6 +15,8 @@ Needs Node 22.18+ and pnpm 10.26+. Recording also needs CS2 and Steam. Postplant
 [HLAE and ffmpeg](#hlae) for recording.
 
 ```sh
+git submodule update --init                           # the match bot (match-bot/)
+npm ci --omit=dev --prefix match-bot                  # its packages, to run it in Postplant
 pnpm install
 pnpm start        # http://127.0.0.1:8741 (or double-click start.cmd)
 pnpm typecheck
@@ -72,6 +74,7 @@ Build it yourself (needs Rust, the [Tauri prerequisites](https://v2.tauri.app/st
 and Node 22.18+; `node.exe` is copied from the Node doing the build):
 
 ```sh
+git submodule update --init
 pnpm install
 pnpm --filter postplant-desktop build
 ```
@@ -114,16 +117,24 @@ instead (and kept up to date the same way). An `ffmpeg.ini` in its `ffmpeg` fold
 
 ## Match bot: clip your matchmaking demos automatically
 
-The optional [match bot from the 2D viewer](https://github.com/TimHyatt707/cs2-2d-viewer/tree/main/match-bot)
-downloads Premier and competitive demos. Point **Settings → Match bot** at an existing bot service,
-enter its `BOT_TOKEN`, and click **Test**. While Watch is on, matches the bot downloads after
-Watch was turned on are fetched into `bot-demos` next to the settings and clipped like any other
-demo. Older matches: **Fetch** (newest 5, 10, 25 or all) downloads them into the same folder,
-where they show up under **Demos** to clip by hand. Fetched demos stay there; tick **Delete fetched
-demos once they're clipped** to save space (the bot keeps its own copy).
+The optional [match bot](https://github.com/noman1000/cs2-match-bot) downloads your Premier and
+competitive demos as soon as Valve has them, using a Steam bot account. In **Settings → Match bot**:
 
-The viewer's built-in bot already saves to `Documents\CS2 Match Demos`, so watching that folder
-works too, without a token.
+- **Run it in Postplant**: enter a Steam Web API key. Postplant runs the bot while it's open
+  (also in the tray), on 127.0.0.1 only; its login and match list are in `bot-home` next to the
+  settings. Log the bot account in (password, then a Steam Guard code once) and add the players
+  to follow right there.
+- **Connect to a bot**: one running all the time in Docker on a server or PC (see the bot's
+  [install guide](https://github.com/noman1000/cs2-match-bot/blob/main/INSTALL-DOCKER.md)). Enter
+  its address and `BOT_TOKEN` and click **Test**; logging in and players are managed the same way.
+  **Fetch** (newest 5, 10, 25 or all) downloads older matches it has.
+
+Demos land in `bot-demos` next to the settings. While Watch is on, matches played after it was
+turned on are clipped like any other demo; older ones show up under **Demos** to clip by hand. Tick
+**Delete demos once they're clipped** to save space.
+
+The bot's code is the `match-bot` submodule, pinned to one commit of its repository; the build
+bundles it with its runtime packages.
 
 ## Highlights
 
@@ -196,7 +207,8 @@ in the game end up.
 | `src/update.ts` | Updates Postplant from its GitHub releases (installer or portable ZIP). |
 | `src/netcon.ts`, `src/console.ts` | CS2's remote console (`-netconport`). |
 | `src/engine.ts` | The watcher and job queue: folders, watch state, clip library. |
-| `src/bot.ts` | Fetching demos from the match bot. |
+| `src/bot.ts` | Talking to the match bot: status, management, fetching demos. |
+| `src/bot-host.ts` | Running the match bot inside Postplant. |
 | `src/server.ts`, `ui/` | The local service on 127.0.0.1:8741 and the main interface. |
 | `replay/` | The React and PixiJS replay interface, parser worker, radar assets, and replay format. Vite builds it into `ui/replay/` for the local service and Windows bundle. |
 | `src/config.ts` | Settings (`config.json`), defaults and where data lives. |

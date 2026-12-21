@@ -288,3 +288,9 @@ input.mono { font-family: Consolas, monospace; font-size: 13px; max-width: none;
 .job-dialog .dialog { width: 100%; max-height: calc(100vh - 48px); }
 .job-dialog .pick { cursor: default; grid-template-columns: 70px 1fr auto auto; }
 .job-dialog .pick:hover { border-color: transparent; background: rgba(255, 255, 255, 0.03); }
+
+/* Match bot panel */
+.bot-panel { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.bot-panel .bot-player code { font-size: 12px; opacity: 0.9; }
+.bot-log summary { cursor: pointer; opacity: 0.75; margin-top: 6px; }
+.bot-log pre { max-height: 220px; overflow: auto; font-size: 11px; line-height: 1.4; padding: 8px; background: rgba(0, 0, 0, 0.3); border-radius: 4px; white-space: pre-wrap; word-break: break-word; }
