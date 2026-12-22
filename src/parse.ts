@@ -77,7 +77,11 @@ function cacheFile(demoPath: string): string {
   return path.join(DATA, "cache", `${key}.match.json`);
 }
 
+/** Smaller files (an empty one, say, as a download starts) crash the parser, and Postplant with it, instead of failing. */
+const MIN_DEMO_BYTES = 16;
+
 export function readMatch(demoPath: string): Match {
+  if (fs.statSync(demoPath).size < MIN_DEMO_BYTES) throw new Error("This demo is empty or not finished downloading.");
   const header = dp.parseHeader(demoPath);
   const events = dp.parseEvents(demoPath, ["round_start", "round_freeze_end", "round_end", "player_death", "bomb_defused"], ["team_num", "flash_duration"]);
   events.sort((a, b) => num(a.tick) - num(b.tick));
@@ -163,7 +167,7 @@ export function demoMap(demoPath: string, size: number, mtime: number): string {
   let map = headerMaps.get(key);
   if (map === undefined) {
     try {
-      map = str(dp.parseHeader(demoPath).map_name);
+      map = size < MIN_DEMO_BYTES ? "" : str(dp.parseHeader(demoPath).map_name);
     } catch {
       map = "";
     }
