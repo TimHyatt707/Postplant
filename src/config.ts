@@ -1,3 +1,4 @@
+import { STRETCH_MODES, type Stretch } from "./stretch.ts";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -111,6 +112,8 @@ export interface Config {
   clipOthers: boolean;
   /** Desktop app: the window's close button hides it to the tray (true) or quits Democlip (false). Read by the app itself. */
   closeToTray: boolean;
+  /** Clips start playing when opened in the Clips list. */
+  autoplayClips: boolean;
   include: IncludeOptions;
   padBeforeSec: number;
   padAfterSec: number;
@@ -163,18 +166,22 @@ export interface RecordOptions {
   outDir: string;
   /** true: clips/<match>/R3 player 3k.mp4. false: every clip straight in outDir, named with the match date and map. */
   subfolderPerMatch: boolean;
+  /** A clip recorded again with other settings replaces the old one (false: it's saved next to it). */
+  replaceClips: boolean;
   /**
-   * "game": record at the player's own in-game resolution and aspect ratio (4:3 stretched, low res...).
+   * "game": record at the player's own in-game resolution and aspect ratio (4:3, low res...).
    * "fixed": switch CS2 to width x height for the recording (their settings are put back afterwards).
    */
   resolution: "game" | "fixed";
   width: number;
   height: number;
+  /** Stretch the clip to the main monitor's size or to a shape, whatever the resolution ("off": as recorded). */
+  stretch: Stretch;
   fps: number;
   /** Quality, lower = better and bigger: x264/x265's CRF, or a GPU encoder's constant quality. */
   crf: number;
-  /** H.264 (AVC) plays everywhere; H.265 (HEVC) is about as good at a smaller size. */
-  codec: "h264" | "hevc";
+  /** H.264 (AVC) plays everywhere; H.265 (HEVC) is about as good at a smaller size; AV1 (experimental) is smaller still. */
+  codec: "h264" | "hevc" | "av1";
   /** AAC audio bitrate in kbps. */
   audioKbps: number;
   /** Music kit audio (round start and end music, MVP anthems) in clips; off mutes it. */
@@ -254,6 +261,7 @@ const DEFAULTS: Config = {
   linkedSteamId: "",
   clipOthers: false,
   closeToTray: true,
+  autoplayClips: true,
   include: {
     multiKills: true,
     minMultiKill: 3,
@@ -276,9 +284,11 @@ const DEFAULTS: Config = {
     netconPort: 2121,
     outDir: "clips",
     subfolderPerMatch: true,
+    replaceClips: false,
     resolution: "game",
     width: 1920,
     height: 1080,
+    stretch: "off",
     fps: 60,
     crf: 20,
     codec: "h264",
@@ -370,7 +380,7 @@ function readRecord(raw: (Partial<RecordOptions> & { hideDemoUi?: boolean }) | u
 }
 
 /** Recording settings one job may change (the rest, like folders and custom ffmpeg options, stay global). */
-export type JobRecordOptions = Partial<Pick<RecordOptions, "resolution" | "width" | "height" | "fps" | "codec" | "encoder" | "rateMode" | "crf" | "videoKbps" | "maxClipMB" | "audioKbps" | "musicKit" | "musicRoundWin" | "trueView" | "hideGame">> & { hud?: Partial<HudOptions>; viewmodel?: Partial<ViewmodelOptions> };
+export type JobRecordOptions = Partial<Pick<RecordOptions, "resolution" | "width" | "height" | "stretch" | "fps" | "codec" | "encoder" | "rateMode" | "crf" | "videoKbps" | "maxClipMB" | "audioKbps" | "musicKit" | "musicRoundWin" | "trueView" | "hideGame" | "replaceClips">> & { hud?: Partial<HudOptions>; viewmodel?: Partial<ViewmodelOptions> };
 
 /** Checks one job's recording changes; throws a readable error on anything else. */
 export function checkJobRecord(raw: unknown): JobRecordOptions {
@@ -390,14 +400,15 @@ export function checkJobRecord(raw: unknown): JobRecordOptions {
     else if (k === "width") range(k, v, 640, 7680);
     else if (k === "height") range(k, v, 480, 4320);
     else if (k === "fps") oneOf(k, v, [30, 60, 120]);
-    else if (k === "codec") oneOf(k, v, ["h264", "hevc"]);
+    else if (k === "codec") oneOf(k, v, ["h264", "hevc", "av1"]);
+    else if (k === "stretch") oneOf(k, v, STRETCH_MODES);
     else if (k === "encoder") oneOf(k, v, ["cpu", "amf", "nvenc", "qsv"]);
     else if (k === "rateMode") oneOf(k, v, ["crf", "bitrate", "size"]);
     else if (k === "crf") range(k, v, 0, 51);
     else if (k === "videoKbps") range(k, v, 300, 500_000);
     else if (k === "maxClipMB") range(k, v, 1, 4000);
     else if (k === "audioKbps") range(k, v, 64, 512);
-    else if (k === "musicKit" || k === "musicRoundWin" || k === "trueView" || k === "hideGame") oneOf(k, v, [true, false]);
+    else if (k === "musicKit" || k === "musicRoundWin" || k === "trueView" || k === "hideGame" || k === "replaceClips") oneOf(k, v, [true, false]);
     else if (k === "hud") {
       if (!v || typeof v !== "object") throw new Error("Bad on-screen settings.");
       const hud: Record<string, boolean> = {};

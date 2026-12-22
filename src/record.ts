@@ -9,7 +9,9 @@ import { NetCon, sleep } from "./netcon.ts";
 import { customArgsProblem, sizeVideoKbps, videoArgs, type EncodeInfo } from "./encode.ts";
 import { demoPlayedAt } from "./parse.ts";
 import { hideGame, type GameHider } from "./hide.ts";
+import { clipFile, clipSettings } from "./clip-file.ts";
 import { windowedVideoConfig } from "./video-config.ts";
+import { monitorSize, stretchSize, type Size } from "./stretch.ts";
 
 const DEFAULT_CS2 = path.join(CS2_DIR, "game/bin/win64/cs2.exe");
 
@@ -85,8 +87,8 @@ export function cs2Running(): boolean {
   }
 }
 
-/** The window size for a hidden recording: the recording size, or the game's own. */
-function hiddenSize(opts: RecordOptions, steamid?: string): { width: number; height: number } {
+/** The size CS2 records at: the set one, or the game's own. */
+export function recordSize(opts: RecordOptions, steamid?: string): { width: number; height: number } {
   return opts.resolution === "fixed" ? { width: opts.width, height: opts.height } : (gameResolution(steamid) ?? { width: 1920, height: 1080 });
 }
 
@@ -96,7 +98,7 @@ function launch(opts: RecordOptions, cs2Exe: string, log: Log, steamid?: string)
   if (opts.hideGame) {
     // Hidden: a borderless window that can sit off-screen (fullscreen can't be moved away). CS2 also
     // reads fullscreen from its video settings, so those are switched to the same window first.
-    const size = hiddenSize(opts, steamid);
+    const size = recordSize(opts, steamid);
     args.push("-windowed", "-noborder", `-w ${size.width}`, `-h ${size.height}`);
   } else if (opts.resolution === "fixed") args.push("-fullscreen", `-w ${opts.width}`, `-h ${opts.height}`);
   if (opts.launchOptions.trim()) args.push(opts.launchOptions.trim());
@@ -352,6 +354,8 @@ export interface ClipRecord {
   /** File size and what it was encoded with (clips recorded from 0.8.0 on), for size estimates. */
   bytes?: number;
   enc?: EncodeInfo;
+  /** Fingerprint of the settings it was recorded with (see clip-file.ts). */
+  settings?: string;
 }
 
 /** The resolution CS2 runs at for this account (its cs2_video.txt), else the first one found. */
@@ -370,9 +374,10 @@ export function gameResolution(steamid?: string): { width: number; height: numbe
   return null;
 }
 
-/** The encode settings a recording uses now. */
-export function encodeInfo(opts: RecordOptions, steamid?: string): EncodeInfo {
-  const res = opts.resolution === "fixed" ? { width: opts.width, height: opts.height } : (gameResolution(steamid) ?? { width: 1920, height: 1080 });
+/** The encode settings a recording uses now, with the clip's final size (after stretching). */
+export function encodeInfo(opts: RecordOptions, monitor: Size | null, steamid?: string): EncodeInfo {
+  const src = recordSize(opts, steamid);
+  const res = stretchSize(src, opts.stretch, monitor) ?? src;
   return {
     codec: opts.codec,
     encoder: opts.encoder,
@@ -419,6 +424,14 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
   if (argsProblem) throw new Error(`Custom ffmpeg options: ${argsProblem}`);
   if (opts.launchOptions.includes('"')) throw new Error("Extra launch options can't contain double quotes.");
 
+  // Read before CS2 starts, since it may switch the monitor's resolution.
+  const monitor = opts.stretch === "monitor" ? await monitorSize() : null;
+  if (opts.stretch === "monitor" && !monitor) log("couldn't read the monitor's size; stretching to 16:9");
+  const linked = (plan as { linkedSteamId?: string }).linkedSteamId;
+  const source = recordSize(opts, linked);
+  const stretch = stretchSize(source, opts.stretch, monitor);
+  if (stretch) log(`stretching ${source.width}x${source.height} to ${stretch.width}x${stretch.height}`);
+
   const con = new NetCon(opts.netconPort);
   if (!cs2Running()) restorePendingVideoConfigs(log);
   const saved = backupVideoConfigs();
@@ -432,7 +445,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
   } catch {
     if (cs2Running()) throw new Error("CS2 is running without HLAE's console port: close it first");
     if (opts.hideGame) {
-      useWindowedVideoConfigs(saved, hiddenSize(opts, (plan as { linkedSteamId?: string }).linkedSteamId));
+      useWindowedVideoConfigs(saved, recordSize(opts, (plan as { linkedSteamId?: string }).linkedSteamId));
       hider = await hideGame(log);
       log("hiding CS2 while it records (off-screen, muted in Windows)");
     }
@@ -507,7 +520,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
       "engine_no_focus_sleep 0",
       `mirv_streams record name ${quote(rawDir)}`,
       "mirv_streams record screen enabled 1",
-      `mirv_streams settings add ffmpeg democlip "${videoArgs(opts)} {QUOTE}{AFX_OUTPUT_FILE}{QUOTE}"`,
+      `mirv_streams settings add ffmpeg democlip "${videoArgs(opts, stretch)} {QUOTE}{AFX_OUTPUT_FILE}{QUOTE}"`,
       "mirv_streams record screen settings democlip",
       "mirv_streams record startMovieWav 1",
       `mirv_streams record fps ${opts.fps}`,
@@ -529,7 +542,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
       const sized = opts.rateMode === "size" && !opts.customArgs.trim();
       let clipKbps = sized ? sizeVideoKbps(opts.maxClipMB, clipSeconds, opts.audioKbps || 192) : opts.videoKbps;
       if (sized) {
-        await run(con, `mirv_streams settings add ffmpeg democlip${ci} "${videoArgs({ ...opts, videoKbps: clipKbps })} {QUOTE}{AFX_OUTPUT_FILE}{QUOTE}"`);
+        await run(con, `mirv_streams settings add ffmpeg democlip${ci} "${videoArgs({ ...opts, videoKbps: clipKbps }, stretch)} {QUOTE}{AFX_OUTPUT_FILE}{QUOTE}"`);
         await run(con, `mirv_streams record screen settings democlip${ci}`);
       }
       // Music kit audio: the player's own music volume, muted, or turned up when it's muted but wanted.
@@ -574,7 +587,8 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
         muxTake(opts, take, partFile);
         parts.push(partFile);
       }
-      const out = path.join(outDir, safeName(`${prefix}${clip.title}.mp4`));
+      const settings = clipSettings(opts, source, stretch, clip.parts, music);
+      const out = clipFile(outDir, safeName(`${prefix}${clip.title}`), { id: clip.id, settings }, readLibraryIndex(outDir), opts.replaceClips, written);
       stitch(opts, parts, out);
       if (sized) clipKbps = fitToSize(opts, out, opts.maxClipMB * 1e6, clipSeconds, clipKbps, log);
       written.push(out);
@@ -596,7 +610,8 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
         seconds: clipSeconds,
         recordedAt: Date.now(),
         bytes: fs.statSync(out).size,
-        enc: encodeInfo({ ...opts, videoKbps: clipKbps }, clip.steamid),
+        enc: encodeInfo({ ...opts, videoKbps: clipKbps }, monitor, linked),
+        settings,
       });
       log(`  -> ${out}`);
     }

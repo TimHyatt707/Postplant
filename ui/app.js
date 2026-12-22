@@ -50,13 +50,17 @@ function toast(msg) {
 }
 
 // ---------- state ----------
+/** The Clips page with nothing filtered out. */
+function noClipFilter() {
+  return { mineOnly: false, kind: "all", q: "", map: "", player: "", days: 0, demo: "" };
+}
 const state = {
   view: "demos",
   status: null,
   settings: null,
   library: [],
   demos: [],
-  filter: { mineOnly: false, kind: "all", q: "" },
+  filter: noClipFilter(),
   demoFilter: { q: "", map: "", status: "", days: 0, source: "" },
 };
 
@@ -516,7 +520,7 @@ function openPlayer(c) {
       "div",
       { class: "dialog" },
       h("div", { class: "dialog-head" }, h("h3", {}, c.title), h("button", { onclick: closeModal }, "Close")),
-      h("div", { class: "dialog-body player" }, h("video", { src: mediaUrl(c.file), controls: true, autoplay: true })),
+      h("div", { class: "dialog-body player" }, h("video", { src: mediaUrl(c.file), controls: true, autoplay: state.settings?.settings.autoplayClips !== false })),
       h(
         "div",
         { class: "dialog-foot" },
@@ -551,16 +555,92 @@ function clipCard(c) {
       c.linked ? h("span", { class: "mine" }, "YOU") : null,
       h("span", { class: "len" }, fmtLen(c.seconds)),
     ),
-    h("div", { class: "card-body" }, h("div", { class: "card-title" }, h("span", { class: "round" }, `R${c.round}`), c.player), kindChips(c.kinds, c.tags)),
+    h("div", { class: "card-body" }, h("div", { class: "card-title" }, h("span", { class: "round" }, `R${c.round}`), c.player), kindChips(c.kinds, c.tags), variantNote(c)),
   );
+}
+
+/** What sets versions of the same clip apart: "(2) 2560 × 1440, AV1". Nothing when there's just one. */
+function variantNote(c) {
+  if (!state.library.some((o) => o !== c && o.id === c.id && demoName(o.demo) === demoName(c.demo))) return null;
+  const n = / \((\d+)\)\.mp4$/i.exec(c.file)?.[1];
+  const codec = c.enc && (c.enc.customArgs?.trim() ? "custom encoding" : { h264: "H.264", hevc: "H.265", av1: "AV1" }[c.enc.codec]);
+  const what = [c.enc && `${c.enc.width} × ${c.enc.height}`, c.enc && `${c.enc.fps} fps`, codec, `recorded ${fmtDate(c.recordedAt)}`].filter(Boolean).join(", ");
+  return h("div", { class: "variant" }, `${n ? `(${n}) ` : ""}${what}`);
+}
+
+// ---------- search and filters (Demos and Clips) ----------
+const PLAYED = [[0, "Played any time"], [1, "Last 24 hours"], [7, "Last 7 days"], [30, "Last 30 days"]];
+const playedSince = (days) => (days ? Date.now() - days * 86_400_000 : 0);
+/** Every word has to be somewhere in the text. */
+const hasWords = (q, text) => q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => text.toLowerCase().includes(w));
+
+function filterSelect(f, key, label, options, render) {
+  return h(
+    "select",
+    { "aria-label": label, class: f[key] ? "on" : "", onchange: (e) => ((f[key] = key === "days" ? Number(e.target.value) : e.target.value), render()) },
+    options.map(([value, text]) => h("option", { value, selected: f[key] === value }, text)),
+  );
+}
+
+/** Redrawing replaces the search box: call this before, and what it returns after, to keep the cursor there. */
+function keepTyping(id) {
+  const box = document.activeElement;
+  if (box?.id !== id) return () => {};
+  const at = [box.selectionStart, box.selectionEnd];
+  return () => {
+    const next = document.getElementById(id);
+    next?.focus();
+    next?.setSelectionRange(...at);
+  };
+}
+
+/** Demos are matched by file name, so clips are still found after the demo has moved. */
+const demoName = (file) => (file || "").split(/[\\/]/).pop().toLowerCase();
+
+function shownClips() {
+  const f = state.filter;
+  const since = playedSince(f.days);
+  return state.library.filter(
+    (c) =>
+      (!f.mineOnly || c.linked) &&
+      (f.kind === "all" || c.kinds.includes(f.kind)) &&
+      (!f.map || mapName(c.map) === f.map) &&
+      (!f.player || c.player === f.player) &&
+      (!f.demo || demoName(c.demo) === demoName(f.demo)) &&
+      c.demoTime >= since &&
+      hasWords(f.q, `${c.title} ${c.player} R${c.round} ${mapName(c.map)} ${fmtDate(c.demoTime)} ${c.kinds.map((k) => KIND_LABEL[k] ?? k).join(" ")} ${c.tags.map(tagLabel).join(" ")} ${demoName(c.demo)}`),
+  );
+}
+
+function clipFilters(shown) {
+  const f = state.filter;
+  const names = (key, of) => [...new Set([...state.library.map(of), f[key]])].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  const active = f.q || f.map || f.player || f.days || f.demo || f.mineOnly || f.kind !== "all";
+  const total = plural(state.library.length, "clip");
+  return h(
+    "div",
+    { class: "toolbar filters" },
+    h("input", { type: "text", id: "clip-search", placeholder: "Search player, map, tag, date…", "aria-label": "Search clips", value: f.q, oninput: (e) => ((f.q = e.target.value), renderClipsDebounced()) }),
+    filterSelect(f, "map", "Map", [["", "All maps"], ...names("map", (c) => mapName(c.map)).map((m) => [m, m])], renderClips),
+    filterSelect(f, "player", "Player", [["", "All players"], ...names("player", (c) => c.player).map((p) => [p, p])], renderClips),
+    filterSelect(f, "days", "Played", PLAYED, renderClips),
+    active ? h("button", { class: "link", onclick: () => ((state.filter = noClipFilter()), renderClips()) }, "Clear") : null,
+    h("span", { class: "sub count", role: "status" }, active ? `${shown.length} of ${total}` : total),
+  );
+}
+
+/** Opens Clips with only this demo's. */
+function showDemoClips(d) {
+  state.filter = { ...noClipFilter(), demo: d.file };
+  go("clips");
+  window.scrollTo(0, 0);
 }
 
 function renderClips() {
   const f = state.filter;
-  const kinds = ["all", "multikill", "clutch", "special", "kill", "lowlight"].filter((k) => k === "all" || state.library.some((c) => c.kinds.includes(k)));
-  const shown = state.library.filter(
-    (c) => (!f.mineOnly || c.linked) && (f.kind === "all" || c.kinds.includes(f.kind)) && (!f.q || `${c.title} ${c.map}`.toLowerCase().includes(f.q.toLowerCase())),
-  );
+  const kinds = ["all", "multikill", "clutch", "special", "kill", "lowlight", "custom"].filter((k) => k === "all" || state.library.some((c) => c.kinds.includes(k)));
+  const shown = shownClips();
+  const restoreTyping = keepTyping("clip-search");
   // Group by demo (one group per match).
   const groups = new Map();
   for (const c of shown) {
@@ -577,9 +657,18 @@ function renderClips() {
       h("div", { class: "chips" }, kinds.map((k) => h("button", { class: `chip ${f.kind === k ? "active" : ""}`, onclick: () => ((f.kind = k), renderClips()) }, k === "all" ? "All" : KIND_LABEL[k]))),
       h("label", { class: "check" }, h("input", { type: "checkbox", checked: f.mineOnly, onchange: (e) => ((f.mineOnly = e.target.checked), renderClips()) }), "Only mine"),
       h("div", { class: "grow" }),
-      h("input", { type: "text", placeholder: "Search player, map, tag…", value: f.q, oninput: (e) => ((f.q = e.target.value), renderClipsDebounced()) }),
       h("button", { onclick: () => api("POST", "/api/reveal", {}) }, "Open clips folder"),
     ),
+    state.library.length ? clipFilters(shown) : null,
+    f.demo
+      ? h(
+          "div",
+          { class: "row only-demo" },
+          h("span", {}, "Only clips from ", h("b", {}, f.demo.split(/[\\/]/).pop())),
+          h("button", { class: "link", onclick: () => ((f.demo = ""), renderClips()) }, "Show all demos"),
+          h("button", { class: "link", onclick: () => go("demos") }, "Back to Demos"),
+        )
+      : null,
     shown.length
       ? [...groups].map(([demo, list]) =>
           h(
@@ -593,7 +682,7 @@ function renderClips() {
           "div",
           { class: "empty" },
           state.library.length
-            ? h("p", {}, "No clips match the filter.")
+            ? h("p", {}, f.demo && !state.library.some((c) => demoName(c.demo) === demoName(f.demo)) ? "This demo's clips aren't in the clips folder anymore: they were deleted or moved." : "No clips match the search and filters.")
             : [
                 h("p", {}, h("strong", {}, "No clips yet.")),
                 h("p", {}, "Turn on Watch to clip new demos as they arrive, or pick highlights from a demo under Demos."),
@@ -601,18 +690,12 @@ function renderClips() {
               ],
         ),
   );
-  const search = view.querySelector("input[type=text]");
-  if (f.q && document.activeElement?.tagName !== "INPUT") search.focus(), search.setSelectionRange(f.q.length, f.q.length);
+  restoreTyping();
 }
 let clipsTimer = 0;
 function renderClipsDebounced() {
   clearTimeout(clipsTimer);
-  clipsTimer = setTimeout(() => {
-    renderClips();
-    const s = document.querySelector("#view input[type=text]");
-    s.focus();
-    s.setSelectionRange(s.value.length, s.value.length);
-  }, 200);
+  clipsTimer = setTimeout(() => state.view === "clips" && renderClips(), 200);
 }
 
 async function loadLibrary() {
@@ -626,6 +709,7 @@ function demoBadge(d) {
   const j = d.job;
   if (!j) return h("span", { class: "badge new" }, "New");
   const label = { done: plural(j.clips?.length ?? 0, "clip"), "no-clips": "No highlights", skipped: "Not clipped", failed: `Failed (${j.attempts}/3)` }[j.status];
+  if (j.status === "done" && j.clips?.length) return h("button", { class: "badge done", title: "Show this demo's clips", onclick: () => showDemoClips(d) }, label);
   return h("span", { class: `badge ${j.status}`, title: j.error ?? "" }, label);
 }
 
@@ -636,26 +720,19 @@ const demoMapName = (d) => mapName(d.map || d.job?.map);
 /** The demos that match the search and filters. Every word has to be in the name, map, date or status. */
 function shownDemos() {
   const f = state.demoFilter;
-  const words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
-  const since = f.days ? Date.now() - f.days * 86_400_000 : 0;
+  const since = playedSince(f.days);
   return state.demos.filter((d) => {
     if (f.map && demoMapName(d) !== f.map) return false;
     if (f.status && demoStatus(d) !== f.status) return false;
     if (f.source && (f.source === "bot") !== d.fromBot) return false;
     if (d.playedAt < since) return false;
-    const text = `${d.name} ${demoMapName(d)} ${fmtDate(d.playedAt)} ${DEMO_STATUS[demoStatus(d)]}`.toLowerCase();
-    return words.every((w) => text.includes(w));
+    return hasWords(f.q, `${d.name} ${demoMapName(d)} ${fmtDate(d.playedAt)} ${DEMO_STATUS[demoStatus(d)]}`);
   });
 }
 
 function demoFilters(shown) {
   const f = state.demoFilter;
-  const pick = (key, label, options) =>
-    h(
-      "select",
-      { "aria-label": label, class: f[key] ? "on" : "", onchange: (e) => ((f[key] = key === "days" ? Number(e.target.value) : e.target.value), renderDemos()) },
-      options.map(([value, text]) => h("option", { value, selected: f[key] === value }, text)),
-    );
+  const pick = (key, label, options) => filterSelect(f, key, label, options, renderDemos);
   // Only what's in the list, plus what's picked, so a filter can't vanish while it's on.
   const maps = [...new Set([...state.demos.map(demoMapName), f.map])].filter(Boolean).sort();
   const statuses = Object.keys(DEMO_STATUS).filter((s) => s === f.status || state.demos.some((d) => demoStatus(d) === s));
@@ -663,11 +740,11 @@ function demoFilters(shown) {
   const active = f.q || f.map || f.status || f.days || f.source;
   return h(
     "div",
-    { class: "toolbar demo-filters" },
+    { class: "toolbar filters" },
     h("input", { type: "text", id: "demo-search", placeholder: "Search name, map, date…", "aria-label": "Search demos", value: f.q, oninput: (e) => ((f.q = e.target.value), renderDemos()) }),
     pick("map", "Map", [["", "All maps"], ...maps.map((m) => [m, m])]),
     pick("status", "Status", [["", "Any status"], ...statuses.map((s) => [s, DEMO_STATUS[s]])]),
-    pick("days", "Played", [[0, "Played any time"], [1, "Last 24 hours"], [7, "Last 7 days"], [30, "Last 30 days"]]),
+    pick("days", "Played", PLAYED),
     mixed ? pick("source", "Source", [["", "All sources"], ["bot", "From the match bot"], ["other", "Other folders"]]) : null,
     active ? h("button", { class: "link", onclick: () => ((state.demoFilter = { q: "", map: "", status: "", days: 0, source: "" }), renderDemos()) }, "Clear") : null,
     h("span", { class: "sub count", role: "status" }, active ? `${shown.length} of ${plural(state.demos.length, "demo")}` : plural(state.demos.length, "demo")),
@@ -688,8 +765,7 @@ async function deleteDemo(d) {
 function renderDemos() {
   const view = document.getElementById("view");
   const shown = shownDemos();
-  // Redrawing replaces the search box: keep the cursor where it was.
-  const typing = document.activeElement?.id === "demo-search" ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+  const restoreTyping = keepTyping("demo-search");
   const folders = state.settings?.effective.folders ?? [];
   fill(view, 
     h("h2", {}, "Demos"),
@@ -757,11 +833,7 @@ function renderDemos() {
         )
       : h("div", { class: "empty" }, h("p", {}, "No demos found in your folders."), h("p", {}, h("button", { class: "primary", onclick: () => go("settings") }, "Add a demo folder"))),
   );
-  if (typing) {
-    const box = document.getElementById("demo-search");
-    box?.focus();
-    box?.setSelectionRange(...typing);
-  }
+  restoreTyping();
 }
 
 /** "Open in CS2": `target` gives { file, tick, steamid } when it's clicked. */
@@ -1122,6 +1194,7 @@ async function openPicker(file, replayMoment) {
   const render = () => {
     const list = [...items.values()].filter(mine).sort((a, b) => a.round - b.round || a.parts[0].startTick - b.parts[0].startTick);
     const chosen = [...items.values()].filter((i) => picked.has(i.id));
+    const again = chosen.filter((i) => recordedIds.has(i.id)).length;
     const secs = chosen.reduce((s, i) => s + lengthOf(i), 0);
     const r = roundOf(focus) ?? plan.rounds[0];
     const scroll = modal.querySelector(".dialog-body")?.scrollTop ?? 0;
@@ -1200,6 +1273,14 @@ async function openPicker(file, replayMoment) {
             picked.size ? `${plural(picked.size, "clip")}, about ${fmtLen(secs)} of video` : "Nothing selected",
             changedCount() ? ` · own recording settings (${plural(changedCount(), "change")})` : "",
           ),
+          again
+            ? h(
+                "div",
+                { class: "again" },
+                recCheck(jobRec.ctx, "replaceClips", `Replace the old ${again === 1 ? "clip" : "clips"}`),
+                h("span", { class: "note" }, `${again} already recorded`),
+              )
+            : null,
           h(
             "button",
             {
@@ -1252,7 +1333,7 @@ function jobRecording(baseRecord, rerender) {
   /** What this job changes, as the server takes it. */
   const changes = () => {
     const out = {};
-    for (const k of ["resolution", "width", "height", "fps", "codec", "encoder", "rateMode", "crf", "videoKbps", "maxClipMB", "audioKbps", "musicKit", "musicRoundWin", "trueView", "hideGame"])
+    for (const k of ["resolution", "width", "height", "stretch", "fps", "codec", "encoder", "rateMode", "crf", "videoKbps", "maxClipMB", "audioKbps", "musicKit", "musicRoundWin", "trueView", "hideGame", "replaceClips"])
       if (JSON.stringify(job[k]) !== JSON.stringify(baseRecord[k])) out[k] = job[k];
     const hud = {};
     for (const k of Object.keys(baseRecord.hud)) if (job.hud[k] !== baseRecord.hud[k]) hud[k] = job.hud[k];
@@ -1295,7 +1376,7 @@ function jobRecording(baseRecord, rerender) {
       hudRows(jobCtx),
     );
   };
-  return { changes, count, panel };
+  return { changes, count, panel, ctx: jobCtx };
 }
 
 // ---------- settings view ----------
@@ -1328,9 +1409,9 @@ const RES_PRESETS = [
   ["1920x1080", "1920 × 1080 (16:9)"],
   ["2560x1440", "2560 × 1440 (16:9)"],
   ["1280x720", "1280 × 720 (16:9)"],
-  ["1440x1080", "1440 × 1080 (4:3 stretched)"],
-  ["1280x960", "1280 × 960 (4:3 stretched)"],
-  ["1024x768", "1024 × 768 (4:3 stretched)"],
+  ["1440x1080", "1440 × 1080 (4:3)"],
+  ["1280x960", "1280 × 960 (4:3)"],
+  ["1024x768", "1024 × 768 (4:3)"],
 ];
 
 function text(path, attrs = {}) {
@@ -1340,6 +1421,27 @@ function keys(path) {
   const k = path.split(".");
   const last = k.pop();
   return { obj: k.reduce((o, x) => o[x], draft), last };
+}
+
+const STRETCH_RATIOS = { "16:9": 16 / 9, "16:10": 16 / 10, "21:9": 43 / 18 };
+/** What the stretch does with these settings (the same sums as src/stretch.ts). */
+function stretchNote(r) {
+  if (r.stretch === "off") return "4:3 stays 4:3, as recorded";
+  const eff = state.settings?.effective ?? {};
+  const src = r.resolution === "fixed" ? { width: r.width, height: r.height } : eff.gameSize;
+  if (!src) return "";
+  const even = (n) => 2 * Math.round(n / 2);
+  const ratio = STRETCH_RATIOS[r.stretch] ?? 16 / 9;
+  const to =
+    r.stretch === "monitor" && eff.monitor
+      ? { width: even(eff.monitor.width), height: even(eff.monitor.height) }
+      : Math.abs(src.width / src.height / ratio - 1) < 0.005
+        ? src
+        : src.width / src.height < ratio
+          ? { width: even(src.height * ratio), height: even(src.height) }
+          : { width: even(src.width), height: even(src.width / ratio) };
+  const size = (s) => `${s.width} × ${s.height}`;
+  return to.width === src.width && to.height === src.height ? `no change: clips are already ${size(src)}` : `${size(src)} → ${size(to)}`;
 }
 
 /** Re-renders the open highlights picker (its recording panel lists encoders too). */
@@ -1453,7 +1555,7 @@ function sizeEstimateRow(ctx) {
       h("span", { class: "note" }, ` ${at(15)}, ${at(30)}, ${at(60)}`),
     );
   }
-  const key = JSON.stringify([r.codec, r.encoder, r.rateMode, r.crf, r.videoKbps, r.audioKbps, r.customArgs, r.resolution, r.width, r.height, r.fps]);
+  const key = JSON.stringify([r.codec, r.encoder, r.rateMode, r.crf, r.videoKbps, r.audioKbps, r.customArgs, r.resolution, r.width, r.height, r.stretch, r.fps]);
   const est = (estimates[ctx.id] ??= { key: null, value: null });
   if (est.key !== key) {
     est.key = key;
@@ -1528,7 +1630,7 @@ function recordRows(ctx) {
       h(
         "select",
         { onchange: (e) => ctx.set("resolution", e.target.value) },
-        h("option", { value: "game", selected: r.resolution === "game" }, "Same as my game (aspect ratio and stretch too)"),
+        h("option", { value: "game", selected: r.resolution === "game" }, "Same as my game"),
         h("option", { value: "fixed", selected: r.resolution === "fixed" }, "Fixed size"),
       ),
     ),
@@ -1555,6 +1657,23 @@ function recordRows(ctx) {
           recNum(ctx, "height", 480, 4320),
         )
       : null,
+    recRow(
+      ctx,
+      ["stretch"],
+      h("label", { class: "l" }, "Stretch"),
+      h(
+        "select",
+        { "aria-label": "Stretch", onchange: (e) => ctx.set("stretch", e.target.value) },
+        [
+          ["off", "Off"],
+          ["monitor", "To my monitor's size"],
+          ["16:9", "To 16:9"],
+          ["16:10", "To 16:10"],
+          ["21:9", "To 21:9"],
+        ].map(([v, l]) => h("option", { value: v, selected: r.stretch === v }, l)),
+      ),
+      h("span", { class: "note" }, stretchNote(r)),
+    ),
     recRow(ctx, ["fps"], h("label", { class: "l" }, "Frame rate"), h("select", { onchange: (e) => ctx.set("fps", Number(e.target.value)) }, [30, 60, 120].map((f) => h("option", { value: f, selected: r.fps === f }, `${f} fps`)))),
     recRow(
       ctx,
@@ -1566,21 +1685,33 @@ function recordRows(ctx) {
         [
           ["h264", "H.264 (AVC): plays everywhere"],
           ["hevc", "H.265 (HEVC): smaller files, same quality"],
+          ["av1", "AV1 (experimental): smallest files"],
         ].map(([v, l]) => h("option", { value: v, selected: r.codec === v, disabled: current && !current.codecs.includes(v) }, l)),
       ),
     ),
     r.codec === "hevc" && !custom && !ctx.base ? h("div", { class: "row" }, h("span", { class: "note" }, "Some older players and editors can't open H.265; Windows may need the free HEVC extension.")) : null,
+    r.codec === "av1" && !custom && !ctx.base
+      ? h("div", { class: "row" }, h("span", { class: "note" }, "Experimental. AV1 plays in Postplant and browsers, but many editors and older devices can't open it; Windows may need the free AV1 Video Extension."))
+      : null,
     recRow(
       ctx,
       ["encoder"],
       h("label", { class: "l" }, "Encoder"),
       h(
         "select",
-        { disabled: custom || !encoders, onchange: (e) => ctx.set("encoder", e.target.value) },
+        {
+          disabled: custom || !encoders,
+          onchange: (e) => {
+            // Not every encoder does every codec (AV1 needs a recent GPU).
+            const next = usable.find((x) => x.encoder === e.target.value);
+            if (next && !next.codecs.includes(r.codec)) r.codec = next.codecs[0];
+            ctx.set("encoder", e.target.value);
+          },
+        },
         usable.map((e) => h("option", { value: e.encoder, selected: r.encoder === e.encoder }, e.label)),
         encoders && !current ? h("option", { value: r.encoder, selected: true, disabled: true }, `${r.encoder} (not available on this PC)`) : null,
       ),
-      ctx.base ? null : h("span", { class: "note" }, "a GPU encoder records much faster, especially H.265"),
+      ctx.base ? null : h("span", { class: "note" }, "a GPU encoder records much faster, especially H.265 and AV1"),
     ),
     recRow(
       ctx,
@@ -1617,6 +1748,12 @@ function recordRows(ctx) {
       ["hideGame"],
       recCheck(ctx, "hideGame", "Hide CS2 while recording"),
       h("span", { class: "note" }, "CS2 runs windowed off-screen and muted, so you can keep using the PC; clips still have sound"),
+    ),
+    recRow(
+      ctx,
+      ["replaceClips"],
+      recCheck(ctx, "replaceClips", "Replace a clip when I record it again"),
+      h("span", { class: "note" }, r.replaceClips ? "the old video is overwritten, whatever the settings" : "with different settings, the new clip is saved next to the old one"),
     ),
     sizeEstimateRow(ctx),
   ];
@@ -2190,7 +2327,7 @@ function renderSettings() {
       h(
         "div",
         { class: "section" },
-        h("h3", {}, "Clips folder"),
+        h("h3", {}, "Clips"),
         h("p", { class: "hint" }, "Where recorded clips go. Clips already recorded stay where they are: move them along (with their clips.json) to keep them in the library."),
         h(
           "div",
@@ -2215,6 +2352,7 @@ function renderSettings() {
           check("record.subfolderPerMatch", "Subfolder per match"),
           h("span", { class: "hint" }, draft.record.subfolderPerMatch ? "2026-12-13_0609_…\\R3 player 3k.mp4" : "2026-12-13 0609 Inferno R3 player 3k.mp4"),
         ),
+        h("div", { class: "row" }, check("autoplayClips", "Play clips as soon as I open them"), h("span", { class: "note" }, "in the Clips list")),
       ),
       h(
         "div",
