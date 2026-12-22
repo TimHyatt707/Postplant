@@ -4,6 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { pipeline } from "node:stream/promises";
+import { openLink, outsideLink } from "./app-window.ts";
 import { ROOT, checkJobRecord, readSettings, defaultSettings, resolveHlaeDir, writeSettings, type Config } from "./config.ts";
 import { Engine } from "./engine.ts";
 import type { ClipEdit } from "./highlights.ts";
@@ -272,6 +273,22 @@ const server = http.createServer(async (req, res) => {
       }
       engine.enqueue(path.resolve(file), clipIds, edits ?? [], job);
       return send(res, 200, { ok: true });
+    }
+    if (route === "POST /api/open-link") {
+      const { url: link, steam } = await body<{ url: string; steam?: boolean }>(req);
+      const href = outsideLink(link);
+      if (!href) return send(res, 400, { error: "Postplant doesn't open that link." });
+      openLink(href, steam === true);
+      return send(res, 200, { ok: true });
+    }
+    if (route === "POST /api/demos/delete") {
+      const { file } = await body<{ file: string }>(req);
+      try {
+        await engine.deleteDemo(String(file ?? ""));
+        return send(res, 200, { ok: true });
+      } catch (e) {
+        return send(res, 409, { error: (e as Error).message });
+      }
     }
     if (route === "POST /api/cs2/open") {
       const { file, tick, steamid } = await body<{ file: string; tick?: number; steamid?: string }>(req);

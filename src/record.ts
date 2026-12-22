@@ -489,7 +489,8 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
     await run(con, `${name} ${value}`);
   };
   try {
-    // The playback bar setting is read when a demo loads.
+    // Both are read when a demo loads. TrueView: 0 = off, 1 = when the demo's game version matches.
+    await change("cl_demo_predict", opts.trueView ? "1" : "0");
     await change("demo_ui_mode", opts.hud.playbackBar ? "2" : "0");
     log(`loading ${demoRel}`);
     const loaded = con.waitFor(/Demo Skipping finished|received full update/i, 180_000);

@@ -11,11 +11,15 @@ export interface PlayerRound {
   team: number;
 }
 
-/** A player's side in a round: the first sample that has one. */
+/**
+ * A player's side in a round: the first sample that has one from the end of freeze time on. Earlier
+ * samples can still have the old side in the round after halftime.
+ */
 function teamIn(replay: Replay, round: Round, player: number): number {
   const n = replay.players.length;
-  const team = round.tracks.team;
-  for (let i = player; i < team.length; i += n) if (team[i]) return team[i]!;
+  const { team, firstTick, sampleCount } = round.tracks;
+  const live = Math.max(0, Math.min(sampleCount - 1, Math.floor((round.freezeEndTick - firstTick) / replay.meta.sampleStride)));
+  for (let i = live * n + player; i < team.length; i += n) if (team[i]) return team[i]!;
   return 0;
 }
 

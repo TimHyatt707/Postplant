@@ -15,6 +15,11 @@ test("a bot set up before Postplant could run one stays a bot to connect to", ()
   expect(bot).toMatchObject({ enabled: true, mode: "remote", url: "http://192.168.1.20:8730", apiKey: "", pollMinutes: 10 });
 });
 
+test("old demos are kept unless asked, and a bad number of days falls back to 30", () => {
+  expect(readSettings(settingsFile(undefined)).bot).toMatchObject({ deleteOld: false, deleteAfterDays: 30 });
+  for (const bad of [0, -5, null, "7"]) expect(readSettings(settingsFile({ deleteOld: true, deleteAfterDays: bad })).bot.deleteAfterDays).toBe(30);
+});
+
 test("new settings run the bot in Postplant; a bad mode falls back to that", () => {
   expect(readSettings(settingsFile(undefined)).bot.mode).toBe("hosted");
   expect(readSettings(settingsFile({ mode: "docker" })).bot.mode).toBe("hosted");

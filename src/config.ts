@@ -136,6 +136,9 @@ export interface BotOptions {
   token: string;
   /** Delete a demo fetched from the bot once its clips are recorded (the bot keeps its own copy). */
   deleteDemos: boolean;
+  /** Delete demos from the bot `deleteAfterDays` days after they were downloaded, clipped or not. */
+  deleteOld: boolean;
+  deleteAfterDays: number;
 }
 
 export interface WatchOptions {
@@ -178,6 +181,11 @@ export interface RecordOptions {
   musicKit: boolean;
   /** Clips with the kill that wins the round keep the music (even with musicKit off) and run on through the MVP anthem. */
   musicRoundWin: boolean;
+  /**
+   * CS2's TrueView: replays the player's own inputs to show what they saw. It can play weapon
+   * switches twice, so it's off unless asked for.
+   */
+  trueView: boolean;
   /** "crf": constant quality (size varies with the action); "bitrate": a target average bitrate; "size": each clip under maxClipMB. */
   rateMode: "crf" | "bitrate" | "size";
   /** For rateMode "size": the most a clip may weigh, in MB (10^6 bytes). */
@@ -277,6 +285,7 @@ const DEFAULTS: Config = {
     audioKbps: 192,
     musicKit: true,
     musicRoundWin: false,
+    trueView: false,
     rateMode: "crf",
     maxClipMB: 25,
     hideGame: false,
@@ -314,6 +323,8 @@ const DEFAULTS: Config = {
     url: "",
     token: "",
     deleteDemos: false,
+    deleteOld: false,
+    deleteAfterDays: 30,
   },
 };
 
@@ -346,6 +357,7 @@ function readBot(raw: Partial<BotOptions> | undefined): BotOptions {
   // Settings from before Postplant could run the bot: a bot that was set up was one to connect to.
   if (!raw?.mode && (raw?.url || raw?.token)) bot.mode = "remote";
   if (bot.mode !== "hosted" && bot.mode !== "remote") bot.mode = DEFAULTS.bot.mode;
+  if (!Number.isInteger(bot.deleteAfterDays) || bot.deleteAfterDays < 1) bot.deleteAfterDays = DEFAULTS.bot.deleteAfterDays;
   return bot;
 }
 
@@ -358,7 +370,7 @@ function readRecord(raw: (Partial<RecordOptions> & { hideDemoUi?: boolean }) | u
 }
 
 /** Recording settings one job may change (the rest, like folders and custom ffmpeg options, stay global). */
-export type JobRecordOptions = Partial<Pick<RecordOptions, "resolution" | "width" | "height" | "fps" | "codec" | "encoder" | "rateMode" | "crf" | "videoKbps" | "maxClipMB" | "audioKbps" | "musicKit" | "musicRoundWin" | "hideGame">> & { hud?: Partial<HudOptions>; viewmodel?: Partial<ViewmodelOptions> };
+export type JobRecordOptions = Partial<Pick<RecordOptions, "resolution" | "width" | "height" | "fps" | "codec" | "encoder" | "rateMode" | "crf" | "videoKbps" | "maxClipMB" | "audioKbps" | "musicKit" | "musicRoundWin" | "trueView" | "hideGame">> & { hud?: Partial<HudOptions>; viewmodel?: Partial<ViewmodelOptions> };
 
 /** Checks one job's recording changes; throws a readable error on anything else. */
 export function checkJobRecord(raw: unknown): JobRecordOptions {
@@ -385,7 +397,7 @@ export function checkJobRecord(raw: unknown): JobRecordOptions {
     else if (k === "videoKbps") range(k, v, 300, 500_000);
     else if (k === "maxClipMB") range(k, v, 1, 4000);
     else if (k === "audioKbps") range(k, v, 64, 512);
-    else if (k === "musicKit" || k === "musicRoundWin" || k === "hideGame") oneOf(k, v, [true, false]);
+    else if (k === "musicKit" || k === "musicRoundWin" || k === "trueView" || k === "hideGame") oneOf(k, v, [true, false]);
     else if (k === "hud") {
       if (!v || typeof v !== "object") throw new Error("Bad on-screen settings.");
       const hud: Record<string, boolean> = {};

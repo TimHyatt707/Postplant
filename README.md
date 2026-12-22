@@ -120,18 +120,21 @@ instead (and kept up to date the same way). An `ffmpeg.ini` in its `ffmpeg` fold
 The optional [match bot](https://github.com/noman1000/cs2-match-bot) downloads your Premier and
 competitive demos as soon as Valve has them, using a Steam bot account. In **Settings → Match bot**:
 
-- **Run it in Postplant**: enter a Steam Web API key. Postplant runs the bot while it's open
+- **Built in**: follow the three steps there (a Steam Web API key, the bot's Steam account, the
+  players to follow); each has a button for its Steam page. The API key's account needs at least $5
+  spent on Steam and the Steam Guard Mobile Authenticator turned on; your main account's key is fine. Postplant runs the bot while it's open
   (also in the tray), on 127.0.0.1 only; its login and match list are in `bot-home` next to the
-  settings. Log the bot account in (password, then a Steam Guard code once) and add the players
-  to follow right there.
-- **Connect to a bot**: one running all the time in Docker on a server or PC (see the bot's
+  settings.
+- **Separate**: one running all the time in Docker on a server or PC (see the bot's
   [install guide](https://github.com/noman1000/cs2-match-bot/blob/main/INSTALL-DOCKER.md)). Enter
   its address and `BOT_TOKEN` and click **Test**; logging in and players are managed the same way.
   **Fetch** (newest 5, 10, 25 or all) downloads older matches it has.
 
 Demos land in `bot-demos` next to the settings. While Watch is on, matches played after it was
 turned on are clipped like any other demo; older ones show up under **Demos** to clip by hand. Tick
-**Delete demos once they're clipped** to save space.
+**Delete demos once they're clipped** to save space, or **Delete demos after X days** (off by default)
+to drop the bot's demos that long after they were downloaded, clipped or not. Neither touches your
+other demo folders or your clips. A match whose demo is already on disk isn't downloaded again.
 
 The bot's code is the `match-bot` submodule, pinned to one commit of its repository; the build
 bundles it with its runtime packages.
@@ -141,7 +144,8 @@ bundles it with its runtime packages.
 **Open in CS2** on a demo, in its highlights or in the 2D replay plays it in the game: from the start
 following the linked account, or from the moment you're at and the player you've selected. CS2 starts
 through Steam without HLAE, in its `-insecure` mode, which can't join VAC-secured matches, and it
-closes as soon as you leave the demo. Close CS2 first if it's already open. Recordings wait until
+closes as soon as you leave the demo; Postplant then comes back to the front, unless you'd already
+switched to another window. Close CS2 first if it's already open. Recordings wait until
 the demo is closed.
 
 ## Highlights
@@ -190,6 +194,8 @@ the stitch gap are recorded as separate parts and joined into one clip.
   the clipped player's kills, outlined as theirs.
 - **Viewmodel**: where the gun sits in clips. Each player's own as the demo has it, CS2's *Desktop* or
   *Classic* preset, or your own field of view, offsets and gun hand (HLAE's `mirv_viewmodel`).
+- **TrueView**: off by default. CS2's TrueView replays the player's own inputs to get closer to what they
+  saw, but it can play weapon switches twice. Your own CS2 setting is put back afterwards.
 - **Clips folder**: anywhere, with a subfolder per match or all clips in one folder with the date
   and map in their names. Each folder's `clips.json` lists its clips.
 - **Advanced**: your own ffmpeg video options instead of codec, encoder and quality (no double
@@ -222,6 +228,7 @@ in the game end up.
 | `src/netcon.ts`, `src/console.ts` | CS2's remote console (`-netconport`). |
 | `src/engine.ts` | The watcher and job queue: folders, watch state, clip library. |
 | `src/bot.ts` | Talking to the match bot: status, management, fetching demos. |
+| `src/app-window.ts` | Brings the app's window up, and opens links in the default browser. |
 | `src/open-cs2.ts` | "Open in CS2": plays a demo in the game and closes it afterwards. |
 | `src/bot-host.ts` | Running the match bot inside Postplant. |
 | `src/server.ts`, `ui/` | The local service on 127.0.0.1:8741 and the main interface. |
