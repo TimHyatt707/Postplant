@@ -1929,7 +1929,7 @@ function botSection() {
           hosted
             ? [
                 h("h4", {}, "1. Get a Steam Web API key"),
-                botNote("The bot uses it to look up new matches. Your main account's key is fine: it only reads. Steam gives keys to accounts that have spent at least $5, and asks for a domain name: type anything, such as localhost."),
+                botNote("The bot uses it to look up new matches. Your main account's key is fine: it only reads. The account needs at least $5 spent on Steam and the Steam Guard Mobile Authenticator turned on (in the Steam mobile app). Steam also asks for a domain name: type anything, such as localhost."),
                 botRow("API key", text("bot.apiKey", { type: "password", placeholder: "32 letters and numbers", class: "wide" }), ...steamPage(STEAM_PAGES.apiKey)),
               ]
             : [

@@ -121,7 +121,8 @@ The optional [match bot](https://github.com/noman1000/cs2-match-bot) downloads y
 competitive demos as soon as Valve has them, using a Steam bot account. In **Settings → Match bot**:
 
 - **Built in**: follow the three steps there (a Steam Web API key, the bot's Steam account, the
-  players to follow); each has a button for its Steam page. Postplant runs the bot while it's open
+  players to follow); each has a button for its Steam page. The API key's account needs at least $5
+  spent on Steam and the Steam Guard Mobile Authenticator turned on; your main account's key is fine. Postplant runs the bot while it's open
   (also in the tray), on 127.0.0.1 only; its login and match list are in `bot-home` next to the
   settings.
 - **Separate**: one running all the time in Docker on a server or PC (see the bot's
