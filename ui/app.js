@@ -698,6 +698,14 @@ function renderClipsDebounced() {
   clipsTimer = setTimeout(() => state.view === "clips" && renderClips(), 200);
 }
 
+/** Like loadLibrary, but only redraws when something changed (redrawing reloads every thumbnail). */
+async function refreshLibrary() {
+  const now = await api("GET", "/api/library");
+  if (JSON.stringify(now) === JSON.stringify(state.library)) return;
+  state.library = now;
+  if (state.view === "clips") renderClips();
+}
+
 async function loadLibrary() {
   state.library = await api("GET", "/api/library");
   if (state.view === "clips") renderClips();
@@ -708,8 +716,9 @@ function demoBadge(d) {
   if (d.queued) return h("span", { class: "badge queued" }, "Queued");
   const j = d.job;
   if (!j) return h("span", { class: "badge new" }, "New");
-  const label = { done: plural(j.clips?.length ?? 0, "clip"), "no-clips": "No highlights", skipped: "Not clipped", failed: `Failed (${j.attempts}/3)` }[j.status];
-  if (j.status === "done" && j.clips?.length) return h("button", { class: "badge done", title: "Show this demo's clips", onclick: () => showDemoClips(d) }, label);
+  const label = { done: plural(d.clips, "clip"), "no-clips": "No highlights", skipped: "Not clipped", failed: `Failed (${j.attempts}/3)` }[j.status];
+  if (j.status === "done" && !d.clips) return h("span", { class: "badge skipped", title: "Its clips were deleted or moved out of the clips folder" }, label);
+  if (j.status === "done") return h("button", { class: "badge done", title: "Show this demo's clips", onclick: () => showDemoClips(d) }, label);
   return h("span", { class: `badge ${j.status}`, title: j.error ?? "" }, label);
 }
 
@@ -859,6 +868,13 @@ function cs2Button(target) {
     },
     "Open in CS2",
   );
+}
+
+async function refreshDemos() {
+  const now = await api("GET", "/api/demos");
+  if (JSON.stringify(now) === JSON.stringify(state.demos)) return;
+  state.demos = now;
+  if (state.view === "demos") renderDemos();
 }
 
 async function loadDemos() {
@@ -2446,6 +2462,13 @@ function go(view) {
 document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => go(b.dataset.view)));
 
 // ---------- live updates ----------
+// Clips or demos may have been deleted in Explorer in the meantime. Redrawn only if so: a redraw
+// would swallow the click that brought the window to the front.
+window.addEventListener("focus", () => {
+  if (state.view === "demos") refreshDemos().catch(() => {});
+  if (state.view === "clips") refreshLibrary().catch(() => {});
+});
+
 function connect() {
   const es = new EventSource("/api/events");
   es.addEventListener("status", (e) => {

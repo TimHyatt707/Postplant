@@ -97,6 +97,8 @@ export interface DemoInfo {
   map: string;
   /** Downloaded by the match bot. */
   fromBot: boolean;
+  /** Clips of it that are in the clips folder now (deleted ones don't count). */
+  clips: number;
   job: Job | null;
   queued: boolean;
 }
@@ -396,6 +398,10 @@ export class Engine extends EventEmitter {
 
   listDemos(): DemoInfo[] {
     const out: DemoInfo[] = [];
+    // By file name, like the Clips page, so they're still found after the demo has moved.
+    const clips = new Map<string, number>();
+    const key = (file: string) => path.basename(file).toLowerCase();
+    for (const c of this.library()) clips.set(key(c.demo), (clips.get(key(c.demo)) ?? 0) + 1);
     const dirs = demoDirs(this.cfg.watch.folders);
     if (botEnabled(this.cfg) && fs.existsSync(BOT_DEMOS) && !dirs.includes(path.resolve(BOT_DEMOS))) dirs.push(path.resolve(BOT_DEMOS));
     for (const dir of dirs) {
@@ -404,7 +410,7 @@ export class Engine extends EventEmitter {
         const file = path.join(dir, name);
         try {
           const st = fs.statSync(file);
-          out.push({ file, name, folder: dir, size: st.size, mtime: st.mtimeMs, playedAt: demoPlayedAt(file, st.mtimeMs), map: demoMap(file, st.size, st.mtimeMs), fromBot: dir === path.resolve(BOT_DEMOS), job: this.st.jobs[file] ?? null, queued: this.tasks.some((t) => t.demo === file) });
+          out.push({ file, name, folder: dir, size: st.size, mtime: st.mtimeMs, playedAt: demoPlayedAt(file, st.mtimeMs), map: demoMap(file, st.size, st.mtimeMs), fromBot: dir === path.resolve(BOT_DEMOS), clips: clips.get(key(name)) ?? 0, job: this.st.jobs[file] ?? null, queued: this.tasks.some((t) => t.demo === file) });
         } catch {
           // gone between listing and stat
         }
