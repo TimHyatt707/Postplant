@@ -206,6 +206,12 @@ the stitch gap are recorded as separate parts and joined into one clip.
 - **Advanced**: your own ffmpeg video options instead of codec, encoder and quality (no double
   quotes: write `{QUOTE}`; the output file is added), and extra CS2 launch options.
 
+## Finding demos and clips
+
+**Demos** and **Clips** both have a search box (map, date, name; for clips also player and tags) and
+filters for map and when the match was played. Demos can also be filtered by status and source, clips
+by player and kind. The green clip count on a demo opens that demo's clips.
+
 ## Watch folders
 
 Every few minutes it looks for new `.dem` files in each watched folder and its `replays`

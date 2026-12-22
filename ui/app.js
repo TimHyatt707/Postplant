@@ -50,13 +50,17 @@ function toast(msg) {
 }
 
 // ---------- state ----------
+/** The Clips page with nothing filtered out. */
+function noClipFilter() {
+  return { mineOnly: false, kind: "all", q: "", map: "", player: "", days: 0, demo: "" };
+}
 const state = {
   view: "demos",
   status: null,
   settings: null,
   library: [],
   demos: [],
-  filter: { mineOnly: false, kind: "all", q: "" },
+  filter: noClipFilter(),
   demoFilter: { q: "", map: "", status: "", days: 0, source: "" },
 };
 
@@ -555,12 +559,79 @@ function clipCard(c) {
   );
 }
 
+// ---------- search and filters (Demos and Clips) ----------
+const PLAYED = [[0, "Played any time"], [1, "Last 24 hours"], [7, "Last 7 days"], [30, "Last 30 days"]];
+const playedSince = (days) => (days ? Date.now() - days * 86_400_000 : 0);
+/** Every word has to be somewhere in the text. */
+const hasWords = (q, text) => q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => text.toLowerCase().includes(w));
+
+function filterSelect(f, key, label, options, render) {
+  return h(
+    "select",
+    { "aria-label": label, class: f[key] ? "on" : "", onchange: (e) => ((f[key] = key === "days" ? Number(e.target.value) : e.target.value), render()) },
+    options.map(([value, text]) => h("option", { value, selected: f[key] === value }, text)),
+  );
+}
+
+/** Redrawing replaces the search box: call this before, and what it returns after, to keep the cursor there. */
+function keepTyping(id) {
+  const box = document.activeElement;
+  if (box?.id !== id) return () => {};
+  const at = [box.selectionStart, box.selectionEnd];
+  return () => {
+    const next = document.getElementById(id);
+    next?.focus();
+    next?.setSelectionRange(...at);
+  };
+}
+
+/** Demos are matched by file name, so clips are still found after the demo has moved. */
+const demoName = (file) => (file || "").split(/[\\/]/).pop().toLowerCase();
+
+function shownClips() {
+  const f = state.filter;
+  const since = playedSince(f.days);
+  return state.library.filter(
+    (c) =>
+      (!f.mineOnly || c.linked) &&
+      (f.kind === "all" || c.kinds.includes(f.kind)) &&
+      (!f.map || mapName(c.map) === f.map) &&
+      (!f.player || c.player === f.player) &&
+      (!f.demo || demoName(c.demo) === demoName(f.demo)) &&
+      c.demoTime >= since &&
+      hasWords(f.q, `${c.title} ${c.player} R${c.round} ${mapName(c.map)} ${fmtDate(c.demoTime)} ${c.kinds.map((k) => KIND_LABEL[k] ?? k).join(" ")} ${c.tags.map(tagLabel).join(" ")} ${demoName(c.demo)}`),
+  );
+}
+
+function clipFilters(shown) {
+  const f = state.filter;
+  const names = (key, of) => [...new Set([...state.library.map(of), f[key]])].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  const active = f.q || f.map || f.player || f.days || f.demo || f.mineOnly || f.kind !== "all";
+  const total = plural(state.library.length, "clip");
+  return h(
+    "div",
+    { class: "toolbar filters" },
+    h("input", { type: "text", id: "clip-search", placeholder: "Search player, map, tag, date…", "aria-label": "Search clips", value: f.q, oninput: (e) => ((f.q = e.target.value), renderClipsDebounced()) }),
+    filterSelect(f, "map", "Map", [["", "All maps"], ...names("map", (c) => mapName(c.map)).map((m) => [m, m])], renderClips),
+    filterSelect(f, "player", "Player", [["", "All players"], ...names("player", (c) => c.player).map((p) => [p, p])], renderClips),
+    filterSelect(f, "days", "Played", PLAYED, renderClips),
+    active ? h("button", { class: "link", onclick: () => ((state.filter = noClipFilter()), renderClips()) }, "Clear") : null,
+    h("span", { class: "sub count", role: "status" }, active ? `${shown.length} of ${total}` : total),
+  );
+}
+
+/** Opens Clips with only this demo's. */
+function showDemoClips(d) {
+  state.filter = { ...noClipFilter(), demo: d.file };
+  go("clips");
+  window.scrollTo(0, 0);
+}
+
 function renderClips() {
   const f = state.filter;
-  const kinds = ["all", "multikill", "clutch", "special", "kill", "lowlight"].filter((k) => k === "all" || state.library.some((c) => c.kinds.includes(k)));
-  const shown = state.library.filter(
-    (c) => (!f.mineOnly || c.linked) && (f.kind === "all" || c.kinds.includes(f.kind)) && (!f.q || `${c.title} ${c.map}`.toLowerCase().includes(f.q.toLowerCase())),
-  );
+  const kinds = ["all", "multikill", "clutch", "special", "kill", "lowlight", "custom"].filter((k) => k === "all" || state.library.some((c) => c.kinds.includes(k)));
+  const shown = shownClips();
+  const restoreTyping = keepTyping("clip-search");
   // Group by demo (one group per match).
   const groups = new Map();
   for (const c of shown) {
@@ -577,9 +648,18 @@ function renderClips() {
       h("div", { class: "chips" }, kinds.map((k) => h("button", { class: `chip ${f.kind === k ? "active" : ""}`, onclick: () => ((f.kind = k), renderClips()) }, k === "all" ? "All" : KIND_LABEL[k]))),
       h("label", { class: "check" }, h("input", { type: "checkbox", checked: f.mineOnly, onchange: (e) => ((f.mineOnly = e.target.checked), renderClips()) }), "Only mine"),
       h("div", { class: "grow" }),
-      h("input", { type: "text", placeholder: "Search player, map, tag…", value: f.q, oninput: (e) => ((f.q = e.target.value), renderClipsDebounced()) }),
       h("button", { onclick: () => api("POST", "/api/reveal", {}) }, "Open clips folder"),
     ),
+    state.library.length ? clipFilters(shown) : null,
+    f.demo
+      ? h(
+          "div",
+          { class: "row only-demo" },
+          h("span", {}, "Only clips from ", h("b", {}, f.demo.split(/[\\/]/).pop())),
+          h("button", { class: "link", onclick: () => ((f.demo = ""), renderClips()) }, "Show all demos"),
+          h("button", { class: "link", onclick: () => go("demos") }, "Back to Demos"),
+        )
+      : null,
     shown.length
       ? [...groups].map(([demo, list]) =>
           h(
@@ -593,7 +673,7 @@ function renderClips() {
           "div",
           { class: "empty" },
           state.library.length
-            ? h("p", {}, "No clips match the filter.")
+            ? h("p", {}, f.demo && !state.library.some((c) => demoName(c.demo) === demoName(f.demo)) ? "This demo's clips aren't in the clips folder anymore: they were deleted or moved." : "No clips match the search and filters.")
             : [
                 h("p", {}, h("strong", {}, "No clips yet.")),
                 h("p", {}, "Turn on Watch to clip new demos as they arrive, or pick highlights from a demo under Demos."),
@@ -601,18 +681,12 @@ function renderClips() {
               ],
         ),
   );
-  const search = view.querySelector("input[type=text]");
-  if (f.q && document.activeElement?.tagName !== "INPUT") search.focus(), search.setSelectionRange(f.q.length, f.q.length);
+  restoreTyping();
 }
 let clipsTimer = 0;
 function renderClipsDebounced() {
   clearTimeout(clipsTimer);
-  clipsTimer = setTimeout(() => {
-    renderClips();
-    const s = document.querySelector("#view input[type=text]");
-    s.focus();
-    s.setSelectionRange(s.value.length, s.value.length);
-  }, 200);
+  clipsTimer = setTimeout(() => state.view === "clips" && renderClips(), 200);
 }
 
 async function loadLibrary() {
@@ -626,6 +700,7 @@ function demoBadge(d) {
   const j = d.job;
   if (!j) return h("span", { class: "badge new" }, "New");
   const label = { done: plural(j.clips?.length ?? 0, "clip"), "no-clips": "No highlights", skipped: "Not clipped", failed: `Failed (${j.attempts}/3)` }[j.status];
+  if (j.status === "done" && j.clips?.length) return h("button", { class: "badge done", title: "Show this demo's clips", onclick: () => showDemoClips(d) }, label);
   return h("span", { class: `badge ${j.status}`, title: j.error ?? "" }, label);
 }
 
@@ -636,26 +711,19 @@ const demoMapName = (d) => mapName(d.map || d.job?.map);
 /** The demos that match the search and filters. Every word has to be in the name, map, date or status. */
 function shownDemos() {
   const f = state.demoFilter;
-  const words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
-  const since = f.days ? Date.now() - f.days * 86_400_000 : 0;
+  const since = playedSince(f.days);
   return state.demos.filter((d) => {
     if (f.map && demoMapName(d) !== f.map) return false;
     if (f.status && demoStatus(d) !== f.status) return false;
     if (f.source && (f.source === "bot") !== d.fromBot) return false;
     if (d.playedAt < since) return false;
-    const text = `${d.name} ${demoMapName(d)} ${fmtDate(d.playedAt)} ${DEMO_STATUS[demoStatus(d)]}`.toLowerCase();
-    return words.every((w) => text.includes(w));
+    return hasWords(f.q, `${d.name} ${demoMapName(d)} ${fmtDate(d.playedAt)} ${DEMO_STATUS[demoStatus(d)]}`);
   });
 }
 
 function demoFilters(shown) {
   const f = state.demoFilter;
-  const pick = (key, label, options) =>
-    h(
-      "select",
-      { "aria-label": label, class: f[key] ? "on" : "", onchange: (e) => ((f[key] = key === "days" ? Number(e.target.value) : e.target.value), renderDemos()) },
-      options.map(([value, text]) => h("option", { value, selected: f[key] === value }, text)),
-    );
+  const pick = (key, label, options) => filterSelect(f, key, label, options, renderDemos);
   // Only what's in the list, plus what's picked, so a filter can't vanish while it's on.
   const maps = [...new Set([...state.demos.map(demoMapName), f.map])].filter(Boolean).sort();
   const statuses = Object.keys(DEMO_STATUS).filter((s) => s === f.status || state.demos.some((d) => demoStatus(d) === s));
@@ -663,11 +731,11 @@ function demoFilters(shown) {
   const active = f.q || f.map || f.status || f.days || f.source;
   return h(
     "div",
-    { class: "toolbar demo-filters" },
+    { class: "toolbar filters" },
     h("input", { type: "text", id: "demo-search", placeholder: "Search name, map, date…", "aria-label": "Search demos", value: f.q, oninput: (e) => ((f.q = e.target.value), renderDemos()) }),
     pick("map", "Map", [["", "All maps"], ...maps.map((m) => [m, m])]),
     pick("status", "Status", [["", "Any status"], ...statuses.map((s) => [s, DEMO_STATUS[s]])]),
-    pick("days", "Played", [[0, "Played any time"], [1, "Last 24 hours"], [7, "Last 7 days"], [30, "Last 30 days"]]),
+    pick("days", "Played", PLAYED),
     mixed ? pick("source", "Source", [["", "All sources"], ["bot", "From the match bot"], ["other", "Other folders"]]) : null,
     active ? h("button", { class: "link", onclick: () => ((state.demoFilter = { q: "", map: "", status: "", days: 0, source: "" }), renderDemos()) }, "Clear") : null,
     h("span", { class: "sub count", role: "status" }, active ? `${shown.length} of ${plural(state.demos.length, "demo")}` : plural(state.demos.length, "demo")),
@@ -688,8 +756,7 @@ async function deleteDemo(d) {
 function renderDemos() {
   const view = document.getElementById("view");
   const shown = shownDemos();
-  // Redrawing replaces the search box: keep the cursor where it was.
-  const typing = document.activeElement?.id === "demo-search" ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+  const restoreTyping = keepTyping("demo-search");
   const folders = state.settings?.effective.folders ?? [];
   fill(view, 
     h("h2", {}, "Demos"),
@@ -757,11 +824,7 @@ function renderDemos() {
         )
       : h("div", { class: "empty" }, h("p", {}, "No demos found in your folders."), h("p", {}, h("button", { class: "primary", onclick: () => go("settings") }, "Add a demo folder"))),
   );
-  if (typing) {
-    const box = document.getElementById("demo-search");
-    box?.focus();
-    box?.setSelectionRange(...typing);
-  }
+  restoreTyping();
 }
 
 /** "Open in CS2": `target` gives { file, tick, steamid } when it's clicked. */
