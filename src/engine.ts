@@ -12,6 +12,7 @@ import { editedClip, type Clip, type ClipEdit } from "./highlights.ts";
 import { APP_KIND, APP_VERSION, canSelfUpdate, installApp, latestApp, type AppRelease } from "./update.ts";
 import { BOT_DEMOS, botEnabled, fetchNewBotDemos, hostSettings } from "./bot.ts";
 import { botHost } from "./bot-host.ts";
+import { oldDemos, recycle } from "./delete-demo.ts";
 import { Cs2Viewer, viewTarget, type ViewerStatus } from "./open-cs2.ts";
 import { adoptCarriedOverJobs } from "./carry-over.ts";
 
@@ -94,6 +95,8 @@ export interface DemoInfo {
   /** When the match was played (falls back to mtime). */
   playedAt: number;
   map: string;
+  /** Downloaded by the match bot. */
+  fromBot: boolean;
   job: Job | null;
   queued: boolean;
 }
@@ -125,6 +128,8 @@ const STATE_FILE = path.join(DATA, "watch-state.json");
 const MAX_ATTEMPTS = 3;
 /** A demo changed this recently may still be downloading or copying. */
 const SETTLE_MS = 60_000;
+/** Old demos are first looked for this long after starting or changing the settings, so there's time to change the days. */
+const CLEANUP_DELAY_MS = 10 * 60_000;
 
 /** Each folder and its `replays` subfolder, like the 2D viewer watches them. */
 export function demoDirs(folders: string[]): string[] {
@@ -321,9 +326,54 @@ export class Engine extends EventEmitter {
     this.cfg = loadConfig();
     this.log("settings saved");
     if (!botEnabled(this.cfg)) this.setStatus({ bot: null });
-    void botHost.sync(hostSettings(this.cfg));
+    void this.syncHost();
+    this.nextCleanup = Date.now() + CLEANUP_DELAY_MS;
     this.setStatus({ hlae: this.localHlae(this.status.hlae) });
     this.poke();
+  }
+
+  private nextCleanup = Date.now() + CLEANUP_DELAY_MS;
+
+  /** Starts, restarts or stops Postplant's own match bot to match the settings. */
+  private syncHost(): Promise<void> {
+    return botHost.sync(hostSettings(this.cfg, demoDirs(this.cfg.watch.folders)));
+  }
+
+  /** Queued, being worked on, or open in CS2. */
+  private inUse(file: string): boolean {
+    return this.tasks.some((t) => t.demo === file) || this.status.demo === file || this.status.viewer?.demo === file;
+  }
+
+  /** Deletes a demo from the list (to the Recycle Bin). Its clips stay, and the match bot won't fetch it again. */
+  async deleteDemo(file: string): Promise<void> {
+    const demo = this.listDemos().find((d) => d.file === path.resolve(file));
+    if (!demo) throw new Error("That demo isn't in your demo folders.");
+    if (this.inUse(demo.file)) throw new Error("That demo is in use: it's queued, being clipped or open in CS2.");
+    await recycle(demo.file);
+    // CS2 keeps a small file next to demos it downloaded.
+    if (fs.existsSync(`${demo.file}.info`)) await recycle(`${demo.file}.info`).catch(() => {});
+    this.log(`deleted ${demo.name}`);
+    this.emit("library");
+  }
+
+  /** "Delete demos after X days": only what the match bot downloaded, never other demo folders. */
+  private deleteOldDemos(): void {
+    this.nextCleanup = Date.now() + 60 * 60_000;
+    if (!this.cfg.bot.enabled || !this.cfg.bot.deleteOld) return;
+    const old = oldDemos(BOT_DEMOS, this.cfg.bot.deleteAfterDays).filter((f) => !this.inUse(path.resolve(f)));
+    let gone = 0;
+    for (const f of old) {
+      try {
+        fs.rmSync(f, { force: true });
+        gone++;
+      } catch (e) {
+        this.log(`match bot: couldn't delete ${path.basename(f)}: ${(e as Error).message}`);
+      }
+    }
+    if (gone) {
+      this.log(`match bot: deleted ${plural(gone, "demo")} downloaded more than ${plural(this.cfg.bot.deleteAfterDays, "day")} ago`);
+      this.emit("library");
+    }
   }
 
   setWatching(on: boolean, backlog = 0): void {
@@ -354,7 +404,7 @@ export class Engine extends EventEmitter {
         const file = path.join(dir, name);
         try {
           const st = fs.statSync(file);
-          out.push({ file, name, folder: dir, size: st.size, mtime: st.mtimeMs, playedAt: demoPlayedAt(file, st.mtimeMs), map: demoMap(file, st.size, st.mtimeMs), job: this.st.jobs[file] ?? null, queued: this.tasks.some((t) => t.demo === file) });
+          out.push({ file, name, folder: dir, size: st.size, mtime: st.mtimeMs, playedAt: demoPlayedAt(file, st.mtimeMs), map: demoMap(file, st.size, st.mtimeMs), fromBot: dir === path.resolve(BOT_DEMOS), job: this.st.jobs[file] ?? null, queued: this.tasks.some((t) => t.demo === file) });
         } catch {
           // gone between listing and stat
         }
@@ -593,11 +643,12 @@ export class Engine extends EventEmitter {
   }
 
   async run(): Promise<never> {
-    await botHost.sync(hostSettings(this.cfg));
+    await this.syncHost();
     let nextCheck = 0;
     for (;;) {
       if (!this.busy && Date.now() >= this.nextAppCheck) await this.checkApp();
       if (!this.busy && !this.updatingApp) await this.maintainHlae();
+      if (Date.now() >= this.nextCleanup) this.deleteOldDemos();
       if (this.st.watching && Date.now() >= nextCheck) {
         this.setStatus({ phase: "checking" });
         if (botEnabled(this.cfg)) await this.syncBot();
@@ -632,6 +683,7 @@ export class Engine extends EventEmitter {
           this.tasks.length ? 15_000 : this.st.watching ? Math.max(1000, nextCheck - Date.now()) : 3_600_000,
           Math.max(1000, this.nextHlaeCheck - Date.now()),
           Math.max(1000, this.nextAppCheck - Date.now()),
+          Math.max(1000, this.nextCleanup - Date.now()),
           this.hlaeAsked ? 15_000 : Infinity,
         );
         const t = setTimeout(resolve, ms);

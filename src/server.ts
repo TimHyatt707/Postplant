@@ -281,6 +281,15 @@ const server = http.createServer(async (req, res) => {
       openLink(href, steam === true);
       return send(res, 200, { ok: true });
     }
+    if (route === "POST /api/demos/delete") {
+      const { file } = await body<{ file: string }>(req);
+      try {
+        await engine.deleteDemo(String(file ?? ""));
+        return send(res, 200, { ok: true });
+      } catch (e) {
+        return send(res, 409, { error: (e as Error).message });
+      }
+    }
     if (route === "POST /api/cs2/open") {
       const { file, tick, steamid } = await body<{ file: string; tick?: number; steamid?: string }>(req);
       if (typeof file !== "string" || !/\.dem$/i.test(file) || !fs.existsSync(file)) return send(res, 400, { error: "Demo not found." });

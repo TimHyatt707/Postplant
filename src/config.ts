@@ -136,6 +136,9 @@ export interface BotOptions {
   token: string;
   /** Delete a demo fetched from the bot once its clips are recorded (the bot keeps its own copy). */
   deleteDemos: boolean;
+  /** Delete demos from the bot `deleteAfterDays` days after they were downloaded, clipped or not. */
+  deleteOld: boolean;
+  deleteAfterDays: number;
 }
 
 export interface WatchOptions {
@@ -320,6 +323,8 @@ const DEFAULTS: Config = {
     url: "",
     token: "",
     deleteDemos: false,
+    deleteOld: false,
+    deleteAfterDays: 30,
   },
 };
 
@@ -352,6 +357,7 @@ function readBot(raw: Partial<BotOptions> | undefined): BotOptions {
   // Settings from before Postplant could run the bot: a bot that was set up was one to connect to.
   if (!raw?.mode && (raw?.url || raw?.token)) bot.mode = "remote";
   if (bot.mode !== "hosted" && bot.mode !== "remote") bot.mode = DEFAULTS.bot.mode;
+  if (!Number.isInteger(bot.deleteAfterDays) || bot.deleteAfterDays < 1) bot.deleteAfterDays = DEFAULTS.bot.deleteAfterDays;
   return bot;
 }
 

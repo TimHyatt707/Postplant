@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { botHost } from "./bot-host.ts";
+import { botHost, type HostSettings } from "./bot-host.ts";
 import { DATA, type Config } from "./config.ts";
 
 export interface BotMatch {
@@ -47,9 +47,9 @@ export function botLink(cfg: Config): BotLink {
 }
 
 /** What Postplant runs the bot with, when it runs it; null when it doesn't. */
-export function hostSettings(cfg: Config): { apiKey: string; pollMinutes: number; demosDir: string } | null {
+export function hostSettings(cfg: Config, otherDirs: string[] = []): HostSettings | null {
   if (!cfg.bot.enabled || cfg.bot.mode !== "hosted") return null;
-  return { apiKey: cfg.bot.apiKey, pollMinutes: cfg.bot.pollMinutes, demosDir: BOT_DEMOS };
+  return { apiKey: cfg.bot.apiKey, pollMinutes: cfg.bot.pollMinutes, demosDir: BOT_DEMOS, otherDirs };
 }
 
 function base(url: string): string {
@@ -114,10 +114,16 @@ export async function fetchNewBotDemos(cfg: Config, since: number, fetched: Set<
     .sort((a, b) => (b.matchTime ?? 0) - (a.matchTime ?? 0))
     .slice(0, limit);
   for (const m of matches) {
+    // The bot Postplant runs saves its demos right into BOT_DEMOS (or found one in another demo
+    // folder), so there's nothing to fetch; one that's missing was deleted on purpose.
+    if (cfg.bot.mode === "hosted") {
+      got.push(m.matchId);
+      continue;
+    }
     fs.mkdirSync(BOT_DEMOS, { recursive: true });
     const name = (m.name ?? `match_${m.matchId}.dem`).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
     const file = path.join(BOT_DEMOS, name);
-    // The bot Postplant runs saves its demos right here; so may a bot sharing this folder.
+    // A bot may share this folder.
     if (m.size && fs.existsSync(file) && fs.statSync(file).size === m.size) {
       got.push(m.matchId);
       continue;

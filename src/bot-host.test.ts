@@ -11,7 +11,7 @@ const env = process.env;
 http.createServer((req, res) => {
   const ok = req.headers.authorization === "Bearer " + env.BOT_TOKEN;
   res.writeHead(ok ? 200 : 401, { "content-type": "application/json" });
-  res.end(JSON.stringify({ demos: env.DEMOS_DIR, poll: env.POLL_MINUTES, host: env.LISTEN_HOST, key: env.STEAM_API_KEY }));
+  res.end(JSON.stringify({ demos: env.DEMOS_DIR, others: env.OTHER_DEMO_DIRS, poll: env.POLL_MINUTES, host: env.LISTEN_HOST, key: env.STEAM_API_KEY }));
 }).listen(Number(env.STATUS_PORT), env.LISTEN_HOST, () => console.log("API on port " + env.STATUS_PORT));
 process.stdin.on("end", () => process.exit(0));
 process.stdin.resume();
@@ -46,12 +46,12 @@ test("runs the bot on 127.0.0.1 with its own token and the chosen settings, and 
   const host = new BotHost(code, home);
   hosts.push(host);
   expect(host.available()).toBe(true);
-  await host.sync({ apiKey: " KEY ", pollMinutes: 7, demosDir: demos });
+  await host.sync({ apiKey: " KEY ", pollMinutes: 7, demosDir: demos, otherDirs: ["C:/a", "C:/b"] });
   const link = host.link()!;
   expect(link.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   expect(link.token).toHaveLength(48);
   const got = await waitFor(async () => (await fetch(`${link.url}/api/status`, { headers: { Authorization: `Bearer ${link.token}` } })).json());
-  expect(got).toEqual({ demos, poll: "7", host: "127.0.0.1", key: "KEY" });
+  expect(got).toEqual({ demos, others: ["C:/a", "C:/b"].join(path.delimiter), poll: "7", host: "127.0.0.1", key: "KEY" });
   expect(fs.existsSync(path.join(home, "data"))).toBe(true);
 
   await host.sync(null);

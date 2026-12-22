@@ -57,6 +57,7 @@ const state = {
   library: [],
   demos: [],
   filter: { mineOnly: false, kind: "all", q: "" },
+  demoFilter: { q: "", map: "", status: "", days: 0, source: "" },
 };
 
 // ---------- status bar ----------
@@ -628,8 +629,67 @@ function demoBadge(d) {
   return h("span", { class: `badge ${j.status}`, title: j.error ?? "" }, label);
 }
 
+const DEMO_STATUS = { new: "New", queued: "Queued", done: "Clipped", "no-clips": "No highlights", skipped: "Not clipped", failed: "Failed" };
+const demoStatus = (d) => (d.queued ? "queued" : (d.job?.status ?? "new"));
+const demoMapName = (d) => mapName(d.map || d.job?.map);
+
+/** The demos that match the search and filters. Every word has to be in the name, map, date or status. */
+function shownDemos() {
+  const f = state.demoFilter;
+  const words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const since = f.days ? Date.now() - f.days * 86_400_000 : 0;
+  return state.demos.filter((d) => {
+    if (f.map && demoMapName(d) !== f.map) return false;
+    if (f.status && demoStatus(d) !== f.status) return false;
+    if (f.source && (f.source === "bot") !== d.fromBot) return false;
+    if (d.playedAt < since) return false;
+    const text = `${d.name} ${demoMapName(d)} ${fmtDate(d.playedAt)} ${DEMO_STATUS[demoStatus(d)]}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}
+
+function demoFilters(shown) {
+  const f = state.demoFilter;
+  const pick = (key, label, options) =>
+    h(
+      "select",
+      { "aria-label": label, class: f[key] ? "on" : "", onchange: (e) => ((f[key] = key === "days" ? Number(e.target.value) : e.target.value), renderDemos()) },
+      options.map(([value, text]) => h("option", { value, selected: f[key] === value }, text)),
+    );
+  // Only what's in the list, plus what's picked, so a filter can't vanish while it's on.
+  const maps = [...new Set([...state.demos.map(demoMapName), f.map])].filter(Boolean).sort();
+  const statuses = Object.keys(DEMO_STATUS).filter((s) => s === f.status || state.demos.some((d) => demoStatus(d) === s));
+  const mixed = f.source || (state.demos.some((d) => d.fromBot) && state.demos.some((d) => !d.fromBot));
+  const active = f.q || f.map || f.status || f.days || f.source;
+  return h(
+    "div",
+    { class: "toolbar demo-filters" },
+    h("input", { type: "text", id: "demo-search", placeholder: "Search name, map, date…", "aria-label": "Search demos", value: f.q, oninput: (e) => ((f.q = e.target.value), renderDemos()) }),
+    pick("map", "Map", [["", "All maps"], ...maps.map((m) => [m, m])]),
+    pick("status", "Status", [["", "Any status"], ...statuses.map((s) => [s, DEMO_STATUS[s]])]),
+    pick("days", "Played", [[0, "Played any time"], [1, "Last 24 hours"], [7, "Last 7 days"], [30, "Last 30 days"]]),
+    mixed ? pick("source", "Source", [["", "All sources"], ["bot", "From the match bot"], ["other", "Other folders"]]) : null,
+    active ? h("button", { class: "link", onclick: () => ((state.demoFilter = { q: "", map: "", status: "", days: 0, source: "" }), renderDemos()) }, "Clear") : null,
+    h("span", { class: "sub count", role: "status" }, active ? `${shown.length} of ${plural(state.demos.length, "demo")}` : plural(state.demos.length, "demo")),
+  );
+}
+
+async function deleteDemo(d) {
+  const bot = d.fromBot ? "\n\nThe match bot won't download it again." : "";
+  if (!confirm(`Delete this demo?\n\n${[demoMapName(d), fmtDate(d.playedAt)].filter(Boolean).join(", ")}\n${d.name}\n\nIt goes to the Recycle Bin (network drives delete it for good). Clips you made from it stay.${bot}`)) return;
+  try {
+    await api("POST", "/api/demos/delete", { file: d.file });
+  } catch (e) {
+    alert(e.message);
+  }
+  await loadDemos();
+}
+
 function renderDemos() {
   const view = document.getElementById("view");
+  const shown = shownDemos();
+  // Redrawing replaces the search box: keep the cursor where it was.
+  const typing = document.activeElement?.id === "demo-search" ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
   const folders = state.settings?.effective.folders ?? [];
   fill(view, 
     h("h2", {}, "Demos"),
@@ -651,7 +711,10 @@ function renderDemos() {
       h("div", { class: "grow" }),
       h("button", { class: "link", onclick: () => go("settings") }, "Change folders"),
     ),
-    state.demos.length
+    state.demos.length ? demoFilters(shown) : null,
+    state.demos.length && !shown.length
+      ? h("div", { class: "empty" }, h("p", {}, "No demos match the search and filters."))
+      : state.demos.length
       ? h(
           "table",
           {},
@@ -659,7 +722,7 @@ function renderDemos() {
           h(
             "tbody",
             {},
-            state.demos.map((d) =>
+            shown.map((d) =>
               h(
                 "tr",
                 {},
@@ -686,6 +749,7 @@ function renderDemos() {
                     },
                     "Auto-clip",
                   ),
+                  h("button", { class: "danger", disabled: d.queued, title: "Delete this demo; its clips stay", onclick: () => deleteDemo(d) }, "Delete"),
                 ),
               ),
             ),
@@ -693,6 +757,11 @@ function renderDemos() {
         )
       : h("div", { class: "empty" }, h("p", {}, "No demos found in your folders."), h("p", {}, h("button", { class: "primary", onclick: () => go("settings") }, "Add a demo folder"))),
   );
+  if (typing) {
+    const box = document.getElementById("demo-search");
+    box?.focus();
+    box?.setSelectionRange(...typing);
+  }
 }
 
 /** "Open in CS2": `target` gives { file, tick, steamid } when it's clicked. */
@@ -1989,6 +2058,13 @@ function botSection() {
           hosted ? h("div", { id: "bot-panel", class: "bot-panel" }, botPanel()) : null,
           hosted ? botRow("Check for new matches every", num("bot.pollMinutes", 2, 120), h("span", { class: "note" }, "minutes")) : null,
           h("div", { class: "row" }, check("bot.deleteDemos", hosted ? "Delete demos once they're clipped" : "Delete fetched demos once they're clipped (the bot keeps its copy)")),
+          h(
+            "div",
+            { class: "row" },
+            check("bot.deleteOld", "Delete demos after"),
+            num("bot.deleteAfterDays", 1, 365),
+            h("span", { class: "note" }, `days, clipped or not. Only demos from the match bot, counted from the download${hosted ? "" : " (the bot keeps its copy)"}. Clips stay.`),
+          ),
           hosted ? h("div", { class: "row" }, h("span", { class: "note" }, "Everything the bot downloads shows up under Demos.")) : null,
           hosted ? null : h("div", { id: "bot-panel", class: "bot-panel" }, botPanel()),
         ]

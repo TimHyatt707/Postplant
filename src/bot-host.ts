@@ -21,6 +21,8 @@ export interface HostSettings {
   apiKey: string;
   pollMinutes: number;
   demosDir: string;
+  /** Folders that may already have a match's demo, so it isn't downloaded again. */
+  otherDirs?: string[];
 }
 
 export interface HostStatus {
@@ -121,6 +123,7 @@ export class BotHost {
         STEAM_API_KEY: s.apiKey.trim(),
         DATA_DIR: path.join(this.home, "data"),
         DEMOS_DIR: s.demosDir,
+        OTHER_DEMO_DIRS: (s.otherDirs ?? []).join(path.delimiter),
         POLL_MINUTES: String(s.pollMinutes),
         STATUS_PORT: String(this.port),
         BOT_TOKEN: this.token,

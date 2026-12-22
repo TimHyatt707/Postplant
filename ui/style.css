@@ -217,6 +217,10 @@ input.mono { font-family: Consolas, monospace; font-size: 13px; max-width: none;
 /* Highlights timeline */
 .chip.custom { color: #a6f0c6; background: rgba(91, 228, 155, 0.14); border-color: transparent; }
 .dialog-foot .grow.bad { color: var(--bad); }
+.demo-filters #demo-search { flex: 1 1 220px; max-width: 340px; }
+.demo-filters select { margin: 0; min-width: 0; }
+.demo-filters select.on { border-color: var(--accent); }
+.demo-filters .count { margin: 0 0 0 auto; }
 .toolbar select { margin-left: 6px; min-width: 180px; }
 .tl-rounds { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 4px; margin: 4px 0 12px; }
 .tl-r { padding: 4px 0 3px; border-radius: 7px; display: flex; flex-direction: column; align-items: center; gap: 3px; border-bottom: 2px solid transparent; background: rgba(255, 255, 255, 0.03); min-width: 0; }

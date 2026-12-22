@@ -132,7 +132,9 @@ competitive demos as soon as Valve has them, using a Steam bot account. In **Set
 
 Demos land in `bot-demos` next to the settings. While Watch is on, matches played after it was
 turned on are clipped like any other demo; older ones show up under **Demos** to clip by hand. Tick
-**Delete demos once they're clipped** to save space.
+**Delete demos once they're clipped** to save space, or **Delete demos after X days** (off by default)
+to drop the bot's demos that long after they were downloaded, clipped or not. Neither touches your
+other demo folders or your clips. A match whose demo is already on disk isn't downloaded again.
 
 The bot's code is the `match-bot` submodule, pinned to one commit of its repository; the build
 bundles it with its runtime packages.
