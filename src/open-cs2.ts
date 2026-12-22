@@ -6,7 +6,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { cs2InFront, showApp } from "./app-window.ts";
+import { cs2InFront, focusCs2, showApp } from "./app-window.ts";
 import { CS2_DIR, STEAM } from "./config.ts";
 import { NetCon, sleep } from "./netcon.ts";
 import type { Match } from "./parse.ts";
@@ -99,6 +99,8 @@ export class Cs2Viewer {
         await run(con, `spec_player ${target.spec}`);
       }
       this.set({ demo, state: "open" });
+      // CS2 can start behind other windows.
+      await focusCs2();
       this.log(`CS2 is showing ${path.basename(demo)}${target.player ? `, following ${target.player}` : ""}; it closes when you leave the demo`);
     } catch (e) {
       // Never leave a half-opened session running.

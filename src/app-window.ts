@@ -10,14 +10,39 @@ export function showApp(): void {
   if (APP_EXE) spawn(APP_EXE, [], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
 }
 
-/** Whether CS2 is the window in front. */
-export function cs2InFront(): Promise<boolean> {
-  const ps = `Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);'
-$p = 0; [void][W.U]::GetWindowThreadProcessId([W.U]::GetForegroundWindow(), [ref]$p); (Get-Process -Id $p).ProcessName`;
+const USER32 = `Add-Type -Namespace W -Name U -MemberDefinition '
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);'
+function Get-Front { $p = 0; [void][W.U]::GetWindowThreadProcessId([W.U]::GetForegroundWindow(), [ref]$p); (Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName }
+`;
+
+/** Runs a script that ends by printing the front window's program; true when that's CS2. */
+function frontIsCs2(script: string): Promise<boolean> {
   return new Promise((resolve) => {
-    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(ps, "utf16le").toString("base64")], { windowsHide: true, timeout: 5000 }, (err, out) => resolve(!err && out.trim().toLowerCase() === "cs2"));
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(USER32 + script, "utf16le").toString("base64")], { windowsHide: true, timeout: 10_000 }, (err, out) => resolve(!err && out.trim().toLowerCase() === "cs2"));
   });
 }
+
+/** Whether CS2 is the window in front. */
+export const cs2InFront = (): Promise<boolean> => frontIsCs2("Get-Front");
+
+/**
+ * Brings CS2 to the front. Windows only lets a background program do that right after some input,
+ * so an Alt tap comes first (what the app's own window does too).
+ */
+export const focusCs2 = (): Promise<boolean> =>
+  frontIsCs2(`$h = (Get-Process cs2 -ErrorAction SilentlyContinue | Select-Object -First 1).MainWindowHandle
+if ($h -and (Get-Front) -ne 'cs2') {
+  if ([W.U]::IsIconic($h)) { [void][W.U]::ShowWindow($h, 9) }
+  [W.U]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero); [W.U]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+  [void][W.U]::SetForegroundWindow($h)
+  Start-Sleep -Milliseconds 400
+}
+Get-Front`);
 
 const LINK_HOSTS = ["github.com", "steamcommunity.com", "help.steampowered.com", "store.steampowered.com"];
 
