@@ -66,7 +66,7 @@ nav button.active { color: var(--text); background: rgba(255, 255, 255, 0.06); b
 .phase { display: flex; align-items: center; gap: 8px; color: var(--dim); max-width: 420px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
 .phase > span:not(.dot) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .phase .dot { flex: none; }
-.phase strong { color: var(--text); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phase strong { color: var(--text); font-weight: 600; flex: 0 0 auto; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); flex: none; }
 .dot.on { background: var(--good); box-shadow: 0 0 10px var(--good); }
 .dot.busy { background: var(--t); box-shadow: 0 0 10px var(--t); animation: pulse 1.2s infinite; }
