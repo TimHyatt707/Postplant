@@ -213,7 +213,8 @@ the stitch gap are recorded as separate parts and joined into one clip.
 
 **Demos** and **Clips** both have a search box (map, date, name; for clips also player and tags) and
 filters for map and when the match was played. Demos can also be filtered by status and source, clips
-by player and kind. The green clip count on a demo opens that demo's clips.
+by player and kind. The green clip count on a demo opens that demo's clips. From Clips, **2D Replay** opens a match's
+replay, or a clip's round just before its moment with the player selected, while the demo is still there.
 
 ## Watch folders
 

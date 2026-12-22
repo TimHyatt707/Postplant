@@ -113,7 +113,11 @@ button.chip.active { background: linear-gradient(135deg, var(--t), #ffc867); col
 .thumb .len { position: absolute; right: 8px; bottom: 8px; font-size: 12px; background: rgba(0,0,0,.7); padding: 1px 6px; border-radius: 4px; }
 .thumb .mine { position: absolute; left: 8px; top: 8px; font: 700 12px/1.3 var(--display); letter-spacing: 0.12em; background: linear-gradient(135deg, var(--t), #ffc867); color: var(--accent-ink); padding: 2px 8px; border-radius: 999px; }
 .card-body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
-.card-title { font-weight: 600; }
+.card-title { font-weight: 600; display: flex; align-items: baseline; }
+.card-title .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-title .to-replay { margin-left: auto; padding-left: 10px; flex: none; font-size: 12.5px; }
+.match-head button { margin-left: auto; align-self: center; flex: none; }
+.match-head span { min-width: 0; overflow-wrap: anywhere; }
 .card-title .round { color: var(--faint); font-weight: 400; margin-right: 6px; }
 
 /* Tables */

@@ -396,15 +396,30 @@ export class Engine extends EventEmitter {
     }
   }
 
+  private demoFolders(): string[] {
+    const dirs = demoDirs(this.cfg.watch.folders);
+    if (botEnabled(this.cfg) && fs.existsSync(BOT_DEMOS) && !dirs.includes(path.resolve(BOT_DEMOS))) dirs.push(path.resolve(BOT_DEMOS));
+    return dirs;
+  }
+
+  /** The library, with where each clip's demo is now: where it was clipped, or moved to another demo folder (null: gone). */
+  libraryWithDemos(): (ClipRecord & { demoFile: string | null })[] {
+    const byName = new Map<string, string>();
+    for (const dir of this.demoFolders()) for (const name of fs.readdirSync(dir)) if (/\.dem$/i.test(name)) byName.set(name.toLowerCase(), path.join(dir, name));
+    const found = new Map<string, string | null>();
+    return this.library().map((c) => {
+      if (!found.has(c.demo)) found.set(c.demo, fs.existsSync(c.demo) ? c.demo : (byName.get(path.basename(c.demo).toLowerCase()) ?? null));
+      return { ...c, demoFile: found.get(c.demo)! };
+    });
+  }
+
   listDemos(): DemoInfo[] {
     const out: DemoInfo[] = [];
     // By file name, like the Clips page, so they're still found after the demo has moved.
     const clips = new Map<string, number>();
     const key = (file: string) => path.basename(file).toLowerCase();
     for (const c of this.library()) clips.set(key(c.demo), (clips.get(key(c.demo)) ?? 0) + 1);
-    const dirs = demoDirs(this.cfg.watch.folders);
-    if (botEnabled(this.cfg) && fs.existsSync(BOT_DEMOS) && !dirs.includes(path.resolve(BOT_DEMOS))) dirs.push(path.resolve(BOT_DEMOS));
-    for (const dir of dirs) {
+    for (const dir of this.demoFolders()) {
       for (const name of fs.readdirSync(dir)) {
         if (!/\.dem$/i.test(name)) continue;
         const file = path.join(dir, name);
