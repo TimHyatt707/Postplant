@@ -15,3 +15,4 @@ replay/crates/parser-wasm/vendor/
 cs2-settings-to-restore.json
 bot-home/
 bot-demos/
+helpers/

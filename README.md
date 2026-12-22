@@ -136,17 +136,29 @@ turned on are clipped like any other demo; older ones show up under **Demos** to
 The bot's code is the `match-bot` submodule, pinned to one commit of its repository; the build
 bundles it with its runtime packages.
 
+## Open in CS2
+
+**Open in CS2** on a demo, in its highlights or in the 2D replay plays it in the game: from the start
+following the linked account, or from the moment you're at and the player you've selected. CS2 starts
+through Steam without HLAE, in its `-insecure` mode, which can't join VAC-secured matches, and it
+closes as soon as you leave the demo. Close CS2 first if it's already open. Recordings wait until
+the demo is closed.
+
 ## Highlights
 
 Per round, for the linked account (every player with **Clip other players** / `--others`):
 
 | Kind | What counts |
 | --- | --- |
-| Multi-kill | `minMultiKill`+ kills in a round (default 3) |
+| Multi-kill over a round | `minMultiKill`+ kills in a round, however far apart (default 3) |
+| Quick multi-kill | `minQuickKill`+ kills (default 3), each within `quickKillSec` seconds (default 6) of the last (off by default) |
 | Clutch | last alive against `minClutch`+ enemies (default 2), round won |
 | Special | wallbang, through smoke, noscope, while blind, knife, zeus |
 | Kill | every kill (off by default) |
 | Lowlight | team kill, suicide or fall, bomb, died blind, knifed, tased (off by default) |
+
+For fast kills only, turn on **Quick multi-kills** and turn off **Multi-kills over a round**. With both
+on, a round that has enough kills overall is one clip; quick ones are found in the other rounds.
 
 Smaller moments inside a multi-kill or clutch become tags of that clip. Moments further apart than
 the stitch gap are recorded as separate parts and joined into one clip.
@@ -172,10 +184,12 @@ the stitch gap are recorded as separate parts and joined into one clip.
   it's scaled from your own clips recorded with the same encoder (each clip's size and settings are
   kept in `clips.json`), or a rough guess from typical CS2 footage until there are some. HLAE
   records at a constant frame rate, so stitched clips are covered the same way.
-- **On screen in clips**: HUD, radar, kill feed, crosshair, weapon, teammate names, target name,
+- **On screen in clips**: HUD, radar, kill feed, crosshair, grenade (lineup) crosshair, weapon, teammate names, target name,
   x-ray outlines, FPS/ping and the demo playback bar, each on or off, with presets *As in game*,
   *Kill feed only* and *Clean*. The kill feed can keep kills up for the whole clip and show only
   the clipped player's kills, outlined as theirs.
+- **Viewmodel**: where the gun sits in clips. Each player's own as the demo has it, CS2's *Desktop* or
+  *Classic* preset, or your own field of view, offsets and gun hand (HLAE's `mirv_viewmodel`).
 - **Clips folder**: anywhere, with a subfolder per match or all clips in one folder with the date
   and map in their names. Each folder's `clips.json` lists its clips.
 - **Advanced**: your own ffmpeg video options instead of codec, encoder and quality (no double
@@ -208,6 +222,7 @@ in the game end up.
 | `src/netcon.ts`, `src/console.ts` | CS2's remote console (`-netconport`). |
 | `src/engine.ts` | The watcher and job queue: folders, watch state, clip library. |
 | `src/bot.ts` | Talking to the match bot: status, management, fetching demos. |
+| `src/open-cs2.ts` | "Open in CS2": plays a demo in the game and closes it afterwards. |
 | `src/bot-host.ts` | Running the match bot inside Postplant. |
 | `src/server.ts`, `ui/` | The local service on 127.0.0.1:8741 and the main interface. |
 | `replay/` | The React and PixiJS replay interface, parser worker, radar assets, and replay format. Vite builds it into `ui/replay/` for the local service and Windows bundle. |

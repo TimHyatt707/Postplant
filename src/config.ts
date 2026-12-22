@@ -86,9 +86,13 @@ export const STEAM = findSteam();
 export const CS2_DIR = findCs2(STEAM);
 
 export interface IncludeOptions {
-  /** Rounds where the player got at least `minMultiKill` kills. */
+  /** Rounds where the player got at least `minMultiKill` kills, however far apart. */
   multiKills: boolean;
   minMultiKill: number;
+  /** Bursts of at least `minQuickKill` kills, each within `quickKillSec` seconds of the one before. */
+  quickKills: boolean;
+  minQuickKill: number;
+  quickKillSec: number;
   /** Rounds the player won as the last one alive against at least `minClutch` enemies. */
   clutches: boolean;
   minClutch: number;
@@ -190,7 +194,26 @@ export interface RecordOptions {
   launchOptions: string;
   /** What of CS2's HUD shows in clips. */
   hud: HudOptions;
+  /** Where the gun and hands sit on screen in clips. */
+  viewmodel: ViewmodelOptions;
 }
+
+export interface ViewmodelOptions {
+  /** false: each player's own viewmodel, as the demo has it; true: the values below. */
+  custom: boolean;
+  fov: number;
+  /** Right (+) or left (-). */
+  x: number;
+  /** Forward (+) or back (-). */
+  y: number;
+  /** Up (+) or down (-). */
+  z: number;
+  /** Which hand holds the gun; "own": the player's choice. */
+  hand: "own" | "right" | "left";
+}
+
+/** What CS2 accepts for each viewmodel setting. */
+export const VIEWMODEL_RANGE = { fov: [54, 68], x: [-2, 2.5], y: [-2, 2], z: [-2, 2] } as const;
 
 /** Each part of CS2's screen that can be shown or hidden in clips (true = shown). */
 export interface HudOptions {
@@ -205,6 +228,8 @@ export interface HudOptions {
   /** Only the clipped player's kills in the kill feed. */
   killfeedOnlyPlayer: boolean;
   crosshair: boolean;
+  /** The lineup crosshair that replaces the normal one while a grenade's pin is pulled. */
+  grenadeCrosshair: boolean;
   /** The gun and hands. */
   weapon: boolean;
   /** Names and equipment over teammates' heads. */
@@ -224,6 +249,9 @@ const DEFAULTS: Config = {
   include: {
     multiKills: true,
     minMultiKill: 3,
+    quickKills: false,
+    minQuickKill: 3,
+    quickKillSec: 6,
     clutches: true,
     minClutch: 2,
     specialKills: true,
@@ -264,12 +292,14 @@ const DEFAULTS: Config = {
       killfeedStays: true,
       killfeedOnlyPlayer: false,
       crosshair: true,
+      grenadeCrosshair: true,
       weapon: true,
       teamNames: true,
       targetNames: true,
       xray: false,
       stats: false,
     },
+    viewmodel: { custom: false, fov: 60, x: 1, y: 1, z: -1, hand: "own" },
   },
   watch: {
     folders: [],
@@ -324,11 +354,11 @@ function readRecord(raw: (Partial<RecordOptions> & { hideDemoUi?: boolean }) | u
   const hud = { ...DEFAULTS.record.hud, ...rest.hud };
   // Older settings had only this one switch.
   if (hideDemoUi === false && !rest.hud) hud.playbackBar = true;
-  return { ...DEFAULTS.record, ...rest, hud };
+  return { ...DEFAULTS.record, ...rest, hud, viewmodel: { ...DEFAULTS.record.viewmodel, ...rest.viewmodel } };
 }
 
 /** Recording settings one job may change (the rest, like folders and custom ffmpeg options, stay global). */
-export type JobRecordOptions = Partial<Pick<RecordOptions, "resolution" | "width" | "height" | "fps" | "codec" | "encoder" | "rateMode" | "crf" | "videoKbps" | "maxClipMB" | "audioKbps" | "musicKit" | "musicRoundWin" | "hideGame">> & { hud?: Partial<HudOptions> };
+export type JobRecordOptions = Partial<Pick<RecordOptions, "resolution" | "width" | "height" | "fps" | "codec" | "encoder" | "rateMode" | "crf" | "videoKbps" | "maxClipMB" | "audioKbps" | "musicKit" | "musicRoundWin" | "hideGame">> & { hud?: Partial<HudOptions>; viewmodel?: Partial<ViewmodelOptions> };
 
 /** Checks one job's recording changes; throws a readable error on anything else. */
 export function checkJobRecord(raw: unknown): JobRecordOptions {
@@ -364,6 +394,19 @@ export function checkJobRecord(raw: unknown): JobRecordOptions {
         hud[hk] = hv;
       }
       out.hud = hud;
+    } else if (k === "viewmodel") {
+      if (!v || typeof v !== "object") throw new Error("Bad viewmodel settings.");
+      const vm: Record<string, unknown> = {};
+      for (const [vk, vv] of Object.entries(v)) {
+        if (vk === "custom" && typeof vv === "boolean") vm.custom = vv;
+        else if (vk === "hand" && (vv === "own" || vv === "right" || vv === "left")) vm.hand = vv;
+        else if (Object.hasOwn(VIEWMODEL_RANGE, vk) && typeof vv === "number" && Number.isFinite(vv)) {
+          const [lo, hi] = VIEWMODEL_RANGE[vk as keyof typeof VIEWMODEL_RANGE];
+          if (vv < lo || vv > hi) throw new Error(`Viewmodel ${vk} must be between ${lo} and ${hi}.`);
+          vm[vk] = vv;
+        } else throw new Error(`Bad viewmodel setting ${vk}.`);
+      }
+      out.viewmodel = vm;
     } else throw new Error(`${k} can't be changed per recording.`);
   }
   return out as JobRecordOptions;
@@ -371,7 +414,7 @@ export function checkJobRecord(raw: unknown): JobRecordOptions {
 
 /** The saved recording settings with one job's changes on top. */
 export function withJobRecord(base: RecordOptions, job: JobRecordOptions | undefined): RecordOptions {
-  return job ? { ...base, ...job, hud: { ...base.hud, ...job.hud } } : base;
+  return job ? { ...base, ...job, hud: { ...base.hud, ...job.hud }, viewmodel: { ...base.viewmodel, ...job.viewmodel } } : base;
 }
 
 /** A fresh copy of the default settings (for "Reset to defaults"). */

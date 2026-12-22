@@ -62,6 +62,14 @@ async function openDemo({ file, name, tick, steamid, padBefore, padAfter }: Open
         initialTick={tick}
         initialSteamId={steamid}
         clipPadding={{ before: typeof padBefore === "number" ? padBefore : 4, after: typeof padAfter === "number" ? padAfter : 2 }}
+        onOpenInGame={async (tick, player) => {
+          const res = await fetch("/api/cs2/open", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-democlip": "1" },
+            body: JSON.stringify({ file, tick, steamid: player }),
+          });
+          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `Couldn't open CS2 (HTTP ${res.status}).`);
+        }}
         onClips={(clips, action) =>
           parent.postMessage(
             { kind: "postplant:clips", action, clips: clips.map(({ steamid, startTick, endTick }) => ({ steamid, startTick, endTick })) },

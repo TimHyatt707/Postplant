@@ -4,6 +4,9 @@
   "include": {
     "multiKills": true,
     "minMultiKill": 3,
+    "quickKills": false,
+    "minQuickKill": 3,
+    "quickKillSec": 6,
     "clutches": true,
     "minClutch": 2,
     "specialKills": true,
