@@ -1599,13 +1599,18 @@ const VIEWMODEL_PARTS = [
   ["z", "Up / down", -2, 2, 0.1],
 ];
 
+/** Viewmodels set with "Custom", which stay Custom even while their values match a preset. */
+const pickedCustom = new WeakSet();
+
 /** Where the gun sits on screen: the player's own, a CS2 preset or custom values. */
 function viewmodelRows(ctx) {
   const v = ctx.r.viewmodel;
-  const preset = !v.custom ? "own" : (Object.entries(VIEWMODEL_PRESETS).find(([, p]) => Object.entries(p).every(([k, n]) => v[k] === n))?.[0] ?? "custom");
+  const preset = !v.custom ? "own" : pickedCustom.has(v) ? "custom" : (Object.entries(VIEWMODEL_PRESETS).find(([, p]) => Object.entries(p).every(([k, n]) => v[k] === n))?.[0] ?? "custom");
   const pick = (name) => {
     if (name === "own") return ctx.set("viewmodel.custom", false);
-    ctx.set("viewmodel", { ...v, ...(VIEWMODEL_PRESETS[name] ?? {}), custom: true });
+    const next = { ...v, ...(VIEWMODEL_PRESETS[name] ?? {}), custom: true };
+    if (name === "custom") pickedCustom.add(next);
+    ctx.set("viewmodel", next);
   };
   return [
     recRow(
