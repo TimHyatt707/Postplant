@@ -263,6 +263,13 @@ in the game end up.
    it frame by frame, so clips are smooth whatever the PC's speed.
 4. ffmpeg adds the sound and joins the parts into one MP4.
 
+Each native parse starts a fresh process inside a Windows Less Privileged AppContainer. The
+launcher passes a read-only handle to the selected demo, and Windows grants the worker read access
+to its runtime and the system resources required to start Node. The worker has no network
+capabilities and cannot launch other processes. A sandbox failure stops native parsing. The 2D
+viewer parses with its WebAssembly worker in the browser. Run `node scripts/test-parser-sandbox.mjs`
+from a regular Windows terminal to check the isolation with synthetic files.
+
 What shows on screen is set with console settings, changed only through the console and set back
 the same way before CS2 quits. CS2 saves its settings on quit and Steam Cloud syncs some of them
 (the crosshair), so editing the files afterwards would be undone by the cloud. If a recording is

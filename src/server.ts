@@ -15,6 +15,7 @@ import { encodeInfo, ffmpegPath, gameResolution } from "./record.ts";
 import { monitorSize } from "./stretch.ts";
 
 const PORT = Number(process.env.DEMOCLIP_PORT ?? 8741);
+const MAX_JSON_BYTES = 1024 * 1024;
 const UI = path.join(ROOT, "ui");
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -39,10 +40,39 @@ function send(res: http.ServerResponse, code: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
+class RequestError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function body<T>(req: http.IncomingMessage): Promise<T> {
+  if (req.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase() !== "application/json") {
+    throw new RequestError(415, "Expected application/json.");
+  }
+  if (Number(req.headers["content-length"]) > MAX_JSON_BYTES) {
+    throw new RequestError(413, "JSON request exceeds 1 MiB.");
+  }
   const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(c as Buffer);
-  return (chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}) as T;
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > MAX_JSON_BYTES) throw new RequestError(413, "JSON request exceeds 1 MiB.");
+    chunks.push(chunk);
+  }
+  let value: unknown;
+  try {
+    value = chunks.length ? JSON.parse(Buffer.concat(chunks, size).toString("utf8")) : {};
+  } catch {
+    throw new RequestError(400, "Malformed JSON request.");
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new RequestError(400, "Expected a JSON object.");
+  }
+  return value as T;
 }
 
 function serveFile(req: http.IncomingMessage, res: http.ServerResponse, file: string, type: string): void {
@@ -157,13 +187,25 @@ function checks(cfg: Config) {
 }
 
 const server = http.createServer(async (req, res) => {
+  res.setHeader("x-content-type-options", "nosniff");
+  res.setHeader("cross-origin-resource-policy", "same-origin");
+  res.setHeader("content-security-policy", "frame-ancestors 'self'; base-uri 'none'; object-src 'none'");
   try {
-    // Only this PC's browser: no other site (DNS rebinding) and no cross-site form posts.
-    const host = (req.headers.host ?? "").replace(/:\d+$/, "");
-    if (host !== "127.0.0.1" && host !== "localhost") return send(res, 403, { error: "forbidden" });
+    // The Host check blocks DNS rebinding. Browser API requests and clip loads stay same-origin.
+    const host = req.headers.host?.toLowerCase();
+    const port = req.socket.localPort === 80 ? "" : `:${req.socket.localPort}`;
+    if (host !== `127.0.0.1${port}` && host !== `localhost${port}`) return send(res, 403, { error: "forbidden" });
+    const origin = `http://${host}`;
+    const url = new URL(req.url ?? "/", origin);
+    if (url.origin !== origin || (req.headers.origin !== undefined && req.headers.origin !== origin)) {
+      return send(res, 403, { error: "forbidden" });
+    }
+    if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/media/")) {
+      const site = req.headers["sec-fetch-site"];
+      if (site !== undefined && site !== "same-origin" && site !== "none") return send(res, 403, { error: "forbidden" });
+    }
     if (req.method !== "GET" && req.headers["x-democlip"] !== "1") return send(res, 403, { error: "forbidden" });
 
-    const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
     const route = `${req.method} ${url.pathname}`;
 
     if (route === "GET /api/events") {
@@ -389,6 +431,10 @@ const server = http.createServer(async (req, res) => {
     }
     send(res, 404, { error: "Not found." });
   } catch (e) {
+    if (e instanceof RequestError) {
+      if (e.status === 413) res.setHeader("connection", "close");
+      return send(res, e.status, { error: e.message });
+    }
     engine.log(`API error: ${(e as Error).message}`);
     if (!res.headersSent) send(res, 500, { error: (e as Error).message });
   }

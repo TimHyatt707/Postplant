@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { CS2_DIR, DATA, STEAM, type HudOptions, type RecordOptions, type ViewmodelOptions, resolveHlaeDir } from "./config.ts";
 import type { Clip } from "./highlights.ts";
 import { NetCon, sleep } from "./netcon.ts";
@@ -92,7 +93,7 @@ export function recordSize(opts: RecordOptions, steamid?: string): { width: numb
   return opts.resolution === "fixed" ? { width: opts.width, height: opts.height } : (gameResolution(steamid) ?? { width: 1920, height: 1080 });
 }
 
-function launch(opts: RecordOptions, cs2Exe: string, log: Log, steamid?: string): void {
+async function launch(opts: RecordOptions, cs2Exe: string, log: Log, steamid?: string): Promise<void> {
   const dir = hlaeDir(opts);
   const args = ["-steam", "-insecure", "-novid", "-console", `-netconport ${opts.netconPort}`];
   if (opts.hideGame) {
@@ -103,19 +104,21 @@ function launch(opts: RecordOptions, cs2Exe: string, log: Log, steamid?: string)
   } else if (opts.resolution === "fixed") args.push("-fullscreen", `-w ${opts.width}`, `-h ${opts.height}`);
   if (opts.launchOptions.trim()) args.push(opts.launchOptions.trim());
   log(`launching CS2 through HLAE (${opts.resolution === "fixed" ? `${opts.width}x${opts.height}` : "your game resolution"})`);
-  // HLAE parses its own command line, so the inner quotes have to survive as written.
-  const cmd = [
+  // HLAE expects the entire CS2 command line as a single argument.
+  const hlaeArgs = [
     "-customLoader",
     "-noGui",
     "-autoStart",
     "-hookDllPath",
-    `"${path.join(dir, "x64", "AfxHookSource2.dll")}"`,
+    path.join(dir, "x64", "AfxHookSource2.dll"),
     "-programPath",
-    `"${cs2Exe}"`,
+    cs2Exe,
     "-cmdLine",
-    `"${args.join(" ")}"`,
-  ].join(" ");
-  spawn(`"${path.join(dir, "HLAE.exe")}" ${cmd}`, { shell: true, detached: true, stdio: "ignore", windowsHide: true }).unref();
+    args.join(" "),
+  ];
+  const child = spawn(path.join(dir, "HLAE.exe"), hlaeArgs, { detached: true, stdio: "ignore", windowsHide: true });
+  await once(child, "spawn");
+  child.unref();
 }
 
 /** Sends a command and waits until the console has run it (an echo after it comes back). */
@@ -217,7 +220,7 @@ function sameValue(a: string, b: string): boolean {
 }
 
 export function quote(s: string): string {
-  return `"${s.replace(/"/g, "'")}"`;
+  return `"${s.replace(/"/g, "'").replace(/[\x00-\x1f\x7f]/g, " ")}"`;
 }
 
 export function ffmpegPath(opts: Pick<RecordOptions, "hlaeDir">): string {
@@ -449,7 +452,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
       hider = await hideGame(log);
       log("hiding CS2 while it records (off-screen, muted in Windows)");
     }
-    launch(opts, cs2Exe, log, (plan as { linkedSteamId?: string }).linkedSteamId);
+    await launch(opts, cs2Exe, log, (plan as { linkedSteamId?: string }).linkedSteamId);
     launched = true;
     try {
       await waitForGame(con, log);
