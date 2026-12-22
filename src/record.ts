@@ -9,6 +9,7 @@ import { NetCon, sleep } from "./netcon.ts";
 import { customArgsProblem, sizeVideoKbps, videoArgs, type EncodeInfo } from "./encode.ts";
 import { demoPlayedAt } from "./parse.ts";
 import { hideGame, type GameHider } from "./hide.ts";
+import { clipFile, clipSettings } from "./clip-file.ts";
 import { windowedVideoConfig } from "./video-config.ts";
 import { monitorSize, stretchSize, type Size } from "./stretch.ts";
 
@@ -353,6 +354,8 @@ export interface ClipRecord {
   /** File size and what it was encoded with (clips recorded from 0.8.0 on), for size estimates. */
   bytes?: number;
   enc?: EncodeInfo;
+  /** Fingerprint of the settings it was recorded with (see clip-file.ts). */
+  settings?: string;
 }
 
 /** The resolution CS2 runs at for this account (its cs2_video.txt), else the first one found. */
@@ -584,7 +587,8 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
         muxTake(opts, take, partFile);
         parts.push(partFile);
       }
-      const out = path.join(outDir, safeName(`${prefix}${clip.title}.mp4`));
+      const settings = clipSettings(opts, source, stretch, clip.parts, music);
+      const out = clipFile(outDir, safeName(`${prefix}${clip.title}`), { id: clip.id, settings }, readLibraryIndex(outDir), opts.replaceClips, written);
       stitch(opts, parts, out);
       if (sized) clipKbps = fitToSize(opts, out, opts.maxClipMB * 1e6, clipSeconds, clipKbps, log);
       written.push(out);
@@ -607,6 +611,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
         recordedAt: Date.now(),
         bytes: fs.statSync(out).size,
         enc: encodeInfo({ ...opts, videoKbps: clipKbps }, monitor, linked),
+        settings,
       });
       log(`  -> ${out}`);
     }

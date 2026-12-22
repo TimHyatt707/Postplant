@@ -129,6 +129,8 @@ td.actions button + button { margin-left: 6px; }
 .badge.done { background: rgba(91, 228, 155, 0.14); color: var(--good); }
 button.badge.done { border: 1px solid transparent; font: inherit; font-size: 12px; cursor: pointer; }
 button.badge.done:hover, button.badge.done:focus-visible { background: rgba(91, 228, 155, 0.26); text-decoration: underline; }
+.variant { margin-top: 8px; font-size: 12px; color: var(--dim); }
+.again { display: flex; align-items: center; gap: 8px; }
 .only-demo { margin-bottom: 18px; overflow-wrap: anywhere; }
 .badge.no-clips, .badge.skipped, .badge.new { background: var(--panel2); color: var(--dim); }
 .badge.failed { background: rgba(239, 100, 97, 0.14); color: var(--bad); }

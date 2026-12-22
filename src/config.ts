@@ -166,6 +166,8 @@ export interface RecordOptions {
   outDir: string;
   /** true: clips/<match>/R3 player 3k.mp4. false: every clip straight in outDir, named with the match date and map. */
   subfolderPerMatch: boolean;
+  /** A clip recorded again with other settings replaces the old one (false: it's saved next to it). */
+  replaceClips: boolean;
   /**
    * "game": record at the player's own in-game resolution and aspect ratio (4:3, low res...).
    * "fixed": switch CS2 to width x height for the recording (their settings are put back afterwards).
@@ -282,6 +284,7 @@ const DEFAULTS: Config = {
     netconPort: 2121,
     outDir: "clips",
     subfolderPerMatch: true,
+    replaceClips: false,
     resolution: "game",
     width: 1920,
     height: 1080,
@@ -377,7 +380,7 @@ function readRecord(raw: (Partial<RecordOptions> & { hideDemoUi?: boolean }) | u
 }
 
 /** Recording settings one job may change (the rest, like folders and custom ffmpeg options, stay global). */
-export type JobRecordOptions = Partial<Pick<RecordOptions, "resolution" | "width" | "height" | "stretch" | "fps" | "codec" | "encoder" | "rateMode" | "crf" | "videoKbps" | "maxClipMB" | "audioKbps" | "musicKit" | "musicRoundWin" | "trueView" | "hideGame">> & { hud?: Partial<HudOptions>; viewmodel?: Partial<ViewmodelOptions> };
+export type JobRecordOptions = Partial<Pick<RecordOptions, "resolution" | "width" | "height" | "stretch" | "fps" | "codec" | "encoder" | "rateMode" | "crf" | "videoKbps" | "maxClipMB" | "audioKbps" | "musicKit" | "musicRoundWin" | "trueView" | "hideGame" | "replaceClips">> & { hud?: Partial<HudOptions>; viewmodel?: Partial<ViewmodelOptions> };
 
 /** Checks one job's recording changes; throws a readable error on anything else. */
 export function checkJobRecord(raw: unknown): JobRecordOptions {
@@ -405,7 +408,7 @@ export function checkJobRecord(raw: unknown): JobRecordOptions {
     else if (k === "videoKbps") range(k, v, 300, 500_000);
     else if (k === "maxClipMB") range(k, v, 1, 4000);
     else if (k === "audioKbps") range(k, v, 64, 512);
-    else if (k === "musicKit" || k === "musicRoundWin" || k === "trueView" || k === "hideGame") oneOf(k, v, [true, false]);
+    else if (k === "musicKit" || k === "musicRoundWin" || k === "trueView" || k === "hideGame" || k === "replaceClips") oneOf(k, v, [true, false]);
     else if (k === "hud") {
       if (!v || typeof v !== "object") throw new Error("Bad on-screen settings.");
       const hud: Record<string, boolean> = {};

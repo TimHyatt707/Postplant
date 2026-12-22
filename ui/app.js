@@ -555,8 +555,17 @@ function clipCard(c) {
       c.linked ? h("span", { class: "mine" }, "YOU") : null,
       h("span", { class: "len" }, fmtLen(c.seconds)),
     ),
-    h("div", { class: "card-body" }, h("div", { class: "card-title" }, h("span", { class: "round" }, `R${c.round}`), c.player), kindChips(c.kinds, c.tags)),
+    h("div", { class: "card-body" }, h("div", { class: "card-title" }, h("span", { class: "round" }, `R${c.round}`), c.player), kindChips(c.kinds, c.tags), variantNote(c)),
   );
+}
+
+/** What sets versions of the same clip apart: "(2) 2560 × 1440, AV1". Nothing when there's just one. */
+function variantNote(c) {
+  if (!state.library.some((o) => o !== c && o.id === c.id && demoName(o.demo) === demoName(c.demo))) return null;
+  const n = / \((\d+)\)\.mp4$/i.exec(c.file)?.[1];
+  const codec = c.enc && (c.enc.customArgs?.trim() ? "custom encoding" : { h264: "H.264", hevc: "H.265", av1: "AV1" }[c.enc.codec]);
+  const what = [c.enc && `${c.enc.width} × ${c.enc.height}`, c.enc && `${c.enc.fps} fps`, codec, `recorded ${fmtDate(c.recordedAt)}`].filter(Boolean).join(", ");
+  return h("div", { class: "variant" }, `${n ? `(${n}) ` : ""}${what}`);
 }
 
 // ---------- search and filters (Demos and Clips) ----------
@@ -1185,6 +1194,7 @@ async function openPicker(file, replayMoment) {
   const render = () => {
     const list = [...items.values()].filter(mine).sort((a, b) => a.round - b.round || a.parts[0].startTick - b.parts[0].startTick);
     const chosen = [...items.values()].filter((i) => picked.has(i.id));
+    const again = chosen.filter((i) => recordedIds.has(i.id)).length;
     const secs = chosen.reduce((s, i) => s + lengthOf(i), 0);
     const r = roundOf(focus) ?? plan.rounds[0];
     const scroll = modal.querySelector(".dialog-body")?.scrollTop ?? 0;
@@ -1263,6 +1273,14 @@ async function openPicker(file, replayMoment) {
             picked.size ? `${plural(picked.size, "clip")}, about ${fmtLen(secs)} of video` : "Nothing selected",
             changedCount() ? ` · own recording settings (${plural(changedCount(), "change")})` : "",
           ),
+          again
+            ? h(
+                "div",
+                { class: "again" },
+                recCheck(jobRec.ctx, "replaceClips", `Replace the old ${again === 1 ? "clip" : "clips"}`),
+                h("span", { class: "note" }, `${again} already recorded`),
+              )
+            : null,
           h(
             "button",
             {
@@ -1315,7 +1333,7 @@ function jobRecording(baseRecord, rerender) {
   /** What this job changes, as the server takes it. */
   const changes = () => {
     const out = {};
-    for (const k of ["resolution", "width", "height", "stretch", "fps", "codec", "encoder", "rateMode", "crf", "videoKbps", "maxClipMB", "audioKbps", "musicKit", "musicRoundWin", "trueView", "hideGame"])
+    for (const k of ["resolution", "width", "height", "stretch", "fps", "codec", "encoder", "rateMode", "crf", "videoKbps", "maxClipMB", "audioKbps", "musicKit", "musicRoundWin", "trueView", "hideGame", "replaceClips"])
       if (JSON.stringify(job[k]) !== JSON.stringify(baseRecord[k])) out[k] = job[k];
     const hud = {};
     for (const k of Object.keys(baseRecord.hud)) if (job.hud[k] !== baseRecord.hud[k]) hud[k] = job.hud[k];
@@ -1358,7 +1376,7 @@ function jobRecording(baseRecord, rerender) {
       hudRows(jobCtx),
     );
   };
-  return { changes, count, panel };
+  return { changes, count, panel, ctx: jobCtx };
 }
 
 // ---------- settings view ----------
@@ -1730,6 +1748,12 @@ function recordRows(ctx) {
       ["hideGame"],
       recCheck(ctx, "hideGame", "Hide CS2 while recording"),
       h("span", { class: "note" }, "CS2 runs windowed off-screen and muted, so you can keep using the PC; clips still have sound"),
+    ),
+    recRow(
+      ctx,
+      ["replaceClips"],
+      recCheck(ctx, "replaceClips", "Replace a clip when I record it again"),
+      h("span", { class: "note" }, r.replaceClips ? "the old video is overwritten, whatever the settings" : "with different settings, the new clip is saved next to the old one"),
     ),
     sizeEstimateRow(ctx),
   ];

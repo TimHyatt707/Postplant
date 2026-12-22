@@ -202,6 +202,9 @@ the stitch gap are recorded as separate parts and joined into one clip.
   saw, but it can play weapon switches twice. Your own CS2 setting is put back afterwards.
 - **Clips folder**: anywhere, with a subfolder per match or all clips in one folder with the date
   and map in their names. Each folder's `clips.json` lists its clips.
+- **Recording a clip again**: with the same settings it replaces the old clip; with different ones it's
+  saved next to it, as "… (2).mp4". **Replace a clip when I record it again** overwrites the old one
+  instead: for every recording in Settings, or just for one where you pick the highlights.
 - **Play clips as soon as I open them**: on by default; off, a clip waits for you to press play.
 - **Advanced**: your own ffmpeg video options instead of codec, encoder and quality (no double
   quotes: write `{QUOTE}`; the output file is added), and extra CS2 launch options.
