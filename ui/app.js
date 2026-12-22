@@ -52,6 +52,9 @@ const state = {
 };
 
 // ---------- status bar ----------
+/** Why the last "Open in CS2" failed, until the next one. */
+let cs2Error = null;
+
 function phaseText(s) {
   if (!s) return ["", "connecting…"];
   const demo = s.demo ? s.demo.split(/[\\/]/).pop() : "";
@@ -69,6 +72,11 @@ function phaseText(s) {
     case "hlae":
       return ["busy", s.hlae?.version && s.hlae?.ffmpeg ? "Updating HLAE" : "Setting up HLAE", s.hlae?.busy ?? ""];
     default:
+      if (s.viewer) {
+        const text = { starting: "Starting CS2 for the demo…", loading: "CS2 is loading the demo…", open: "Demo open in CS2", closing: "Closing CS2…" }[s.viewer.state];
+        return ["busy", text, s.viewer.demo.split(/[\\/]/).pop()];
+      }
+      if (cs2Error) return ["wait", "Couldn't open CS2", cs2Error];
       return [s.watching ? "on" : "", s.watching ? "Watching for new demos" : "Not watching", s.queue.length ? `${s.queue.length} queued` : ""];
   }
 }
@@ -76,6 +84,7 @@ function phaseText(s) {
 function renderStatus() {
   const s = state.status;
   const [dot, main, detail] = phaseText(s);
+  document.querySelectorAll("button.open-cs2").forEach((b) => (b.disabled = !!s?.viewer && s.viewer.state !== "open"));
   const busy = s && ["recording", "planning", "stopping"].includes(s.phase);
   renderBanner();
   const el = document.getElementById("status");
@@ -655,6 +664,7 @@ function renderDemos() {
                   "td",
                   { class: "actions" },
                   h("button", { onclick: () => openReplay(d.file) }, "2D Replay"),
+                  cs2Button(() => ({ file: d.file, steamid: state.settings?.effective.linkedSteamId })),
                   h("button", { class: "primary", onclick: () => openPicker(d.file) }, "Highlights…"),
                   h(
                     "button",
@@ -674,6 +684,31 @@ function renderDemos() {
           ),
         )
       : h("div", { class: "empty" }, h("p", {}, "No demos found in your folders."), h("p", {}, h("button", { class: "primary", onclick: () => go("settings") }, "Add a demo folder"))),
+  );
+}
+
+/** "Open in CS2": `target` gives { file, tick, steamid } when it's clicked. */
+function cs2Button(target) {
+  const v = state.status?.viewer;
+  const wait = !!v && v.state !== "open";
+  return h(
+    "button",
+    {
+      class: "open-cs2",
+      disabled: wait,
+      title: "Play the demo in the game from the player's view. CS2 starts in offline (-insecure) mode and closes when you leave the demo.",
+      onclick: async () => {
+        cs2Error = null;
+        try {
+          await api("POST", "/api/cs2/open", target());
+        } catch (e) {
+          cs2Error = e.message;
+          toast(`Open in CS2: ${e.message}`);
+          renderStatus();
+        }
+      },
+    },
+    "Open in CS2",
   );
 }
 
@@ -1025,6 +1060,10 @@ async function openPicker(file, replayMoment) {
             const clip = items.get(selected);
             openReplay(file, { tick: clip?.parts[0]?.startTick ?? r?.freezeEndTick, steamid: clip?.steamid ?? (who === "all" ? undefined : who), onClip: addReplayMoment, onClips: addReplayClips });
           } }, "2D Replay"),
+          cs2Button(() => {
+            const clip = items.get(selected);
+            return { file, tick: clip?.parts[0]?.startTick ?? r?.freezeEndTick, steamid: clip?.steamid ?? (who === "all" ? undefined : who) };
+          }),
           h("button", { onclick: closeModal }, "Close"),
         ),
         h(
@@ -1141,11 +1180,14 @@ function jobRecording(baseRecord, rerender) {
     const hud = {};
     for (const k of Object.keys(baseRecord.hud)) if (job.hud[k] !== baseRecord.hud[k]) hud[k] = job.hud[k];
     if (Object.keys(hud).length) out.hud = hud;
+    const vm = {};
+    for (const k of Object.keys(baseRecord.viewmodel)) if (job.viewmodel[k] !== baseRecord.viewmodel[k]) vm[k] = job.viewmodel[k];
+    if (Object.keys(vm).length) out.viewmodel = vm;
     return out;
   };
   const count = () => {
     const c = changes();
-    return Object.keys(c).filter((k) => k !== "hud").length + Object.keys(c.hud ?? {}).length;
+    return Object.keys(c).filter((k) => k !== "hud" && k !== "viewmodel").length + Object.keys(c.hud ?? {}).length + Object.keys(c.viewmodel ?? {}).length;
   };
   const panel = (title = "Recording settings for this job") => {
     const n = count();
@@ -1510,6 +1552,7 @@ const HUD_PARTS = [
   ["killfeedStays", "Kills stay up", "for the whole clip instead of fading after a few seconds", "killfeed"],
   ["killfeedOnlyPlayer", "Only the player's kills", "in the kill feed", "killfeed"],
   ["crosshair", "Crosshair", ""],
+  ["grenadeCrosshair", "Grenade crosshair", "the lineup grid while a grenade's pin is pulled", "crosshair"],
   ["weapon", "Weapon", "the gun and hands"],
   ["teamNames", "Teammate names", "over their heads"],
   ["targetNames", "Target name", "the player under the crosshair"],
@@ -1526,7 +1569,7 @@ const HUD_PRESETS = {
 /** The "On screen in clips" presets and switches. */
 function hudRows(ctx) {
   const hud = ctx.r.hud;
-  const preset = Object.entries(HUD_PRESETS).find(([, p]) => HUD_PARTS.every(([k]) => p[k] === hud[k]))?.[0];
+  const preset = Object.entries(HUD_PRESETS).find(([, p]) => HUD_PARTS.every(([k, , , parent]) => p[k] === hud[k] || (parent && !p[parent] && !hud[parent])))?.[0];
   return [
     h(
       "div",
@@ -1540,6 +1583,81 @@ function hudRows(ctx) {
         parent && !hud[parent] ? null : recRow(ctx, [`hud.${key}`], { class: parent ? "sub" : "" }, recCheck(ctx, `hud.${key}`, label), note && !ctx.base ? h("span", { class: "note" }, note) : null),
       ),
     ),
+    hud.weapon ? viewmodelRows(ctx) : null,
+  ];
+}
+
+/** CS2's own viewmodel presets (what `viewmodel_presetpos` 1 and 2 set). */
+const VIEWMODEL_PRESETS = {
+  Desktop: { fov: 60, x: 1, y: 1, z: -1 },
+  Classic: { fov: 68, x: 2.5, y: 0, z: -1.5 },
+};
+const VIEWMODEL_PARTS = [
+  ["fov", "Field of view", 54, 68, 1],
+  ["x", "Right / left", -2, 2.5, 0.1],
+  ["y", "Forward / back", -2, 2, 0.1],
+  ["z", "Up / down", -2, 2, 0.1],
+];
+
+/** Viewmodels set with "Custom", which stay Custom even while their values match a preset. */
+const pickedCustom = new WeakSet();
+
+/** Where the gun sits on screen: the player's own, a CS2 preset or custom values. */
+function viewmodelRows(ctx) {
+  const v = ctx.r.viewmodel;
+  const preset = !v.custom ? "own" : pickedCustom.has(v) ? "custom" : (Object.entries(VIEWMODEL_PRESETS).find(([, p]) => Object.entries(p).every(([k, n]) => v[k] === n))?.[0] ?? "custom");
+  const pick = (name) => {
+    if (name === "own") return ctx.set("viewmodel.custom", false);
+    const next = { ...v, ...(VIEWMODEL_PRESETS[name] ?? {}), custom: true };
+    if (name === "custom") pickedCustom.add(next);
+    ctx.set("viewmodel", next);
+  };
+  return [
+    recRow(
+      ctx,
+      ["viewmodel.custom"],
+      h("label", { class: "l" }, "Viewmodel"),
+      h("button", { class: "chip" + (preset === "own" ? " active" : ""), onclick: () => pick("own") }, "Player's own"),
+      Object.keys(VIEWMODEL_PRESETS).map((name) => h("button", { class: "chip" + (preset === name ? " active" : ""), onclick: () => pick(name) }, name)),
+      h("button", { class: "chip" + (preset === "custom" ? " active" : ""), onclick: () => pick("custom") }, "Custom"),
+      ctx.base ? null : h("span", { class: "note" }, v.custom ? "for every clip, whoever it follows; your CS2 settings aren't touched" : "where the gun sits, as the player had it in the match"),
+    ),
+    v.custom
+      ? [
+          VIEWMODEL_PARTS.map(([key, label, min, max, step]) =>
+            recRow(
+              ctx,
+              [`viewmodel.${key}`],
+              { class: "quality" },
+              h("label", { class: "l" }, label),
+              h("input", {
+                type: "range",
+                "aria-label": label,
+                min,
+                max,
+                step,
+                value: v[key],
+                oninput: (e) => {
+                  v[key] = Number(e.target.value);
+                  e.target.parentElement.querySelector(".qval").textContent = e.target.value;
+                },
+                onchange: () => ctx.redraw(),
+              }),
+              h("b", { class: "qval" }, String(v[key])),
+            ),
+          ),
+          recRow(
+            ctx,
+            ["viewmodel.hand"],
+            h("label", { class: "l" }, "Gun hand"),
+            h(
+              "select",
+              { onchange: (e) => ctx.set("viewmodel.hand", e.target.value) },
+              [["own", "Player's own"], ["right", "Right"], ["left", "Left"]].map(([val, l]) => h("option", { value: val, selected: v.hand === val }, l)),
+            ),
+          ),
+        ]
+      : null,
   ];
 }
 
@@ -1926,7 +2044,20 @@ function renderSettings() {
         { class: "section" },
         h("h3", {}, "Highlights"),
         h("p", { class: "hint" }, "What counts as clip-worthy. Big moments absorb small ones: a wallbang inside a 4k is a tag on the 4k clip."),
-        h("div", { class: "row" }, check("include.multiKills", "Multi-kills"), h("span", { class: "note" }, "at least"), num("include.minMultiKill", 2, 5), h("span", { class: "note" }, "kills in a round")),
+        h("div", { class: "row" }, check("include.multiKills", "Multi-kills over a round"), h("span", { class: "note" }, "at least"), num("include.minMultiKill", 2, 5), h("span", { class: "note" }, "kills in a round, however far apart")),
+        h(
+          "div",
+          { class: "row" },
+          check("include.quickKills", "Quick multi-kills"),
+          h("span", { class: "note" }, "at least"),
+          num("include.minQuickKill", 2, 5),
+          h("span", { class: "note" }, "kills, each within"),
+          num("include.quickKillSec", 1, 30, 0.5),
+          h("span", { class: "note" }, "seconds of the last"),
+        ),
+        draft.include.multiKills && draft.include.quickKills
+          ? h("div", { class: "row sub" }, h("span", { class: "note" }, `Rounds with ${draft.include.minMultiKill}+ kills are clipped whole. Turn off "over a round" to leave out kills spread through the round.`))
+          : null,
         h("div", { class: "row" }, check("include.clutches", "Clutches"), h("span", { class: "note" }, "won 1 vs at least"), num("include.minClutch", 1, 5)),
         h("div", { class: "row" }, check("include.specialKills", "Special kills"), h("span", { class: "note" }, "wallbang, through smoke, noscope, while blind, knife, zeus")),
         h("div", { class: "row" }, check("include.allKills", "Every kill"), h("span", { class: "note" }, "each kill as its own clip")),

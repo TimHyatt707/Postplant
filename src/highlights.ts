@@ -38,25 +38,42 @@ interface Moment {
   ticks: number[];
   tags: string[];
   score: number;
+  /** A burst of kills: its own clip, unless a clutch is going on at the time. */
+  quick?: boolean;
+}
+
+/** Runs of kills where each comes at most `gap` ticks after the one before. */
+export function killBursts<K extends { tick: number }>(kills: K[], gap: number): K[][] {
+  const out: K[][] = [];
+  for (const k of [...kills].sort((a, b) => a.tick - b.tick)) {
+    const run = out.at(-1);
+    if (run && k.tick - run.at(-1)!.tick <= gap) run.push(k);
+    else out.push([k]);
+  }
+  return out;
 }
 
 const SNIPERS = new Set(["awp", "ssg08", "scar20", "g3sg1"]);
 const isKnife = (w: string) => w.startsWith("knife") || w === "bayonet";
 
-function momentsFor(r: Round, p: string, cfg: Config): Moment[] {
+function momentsFor(r: Round, p: string, cfg: Config, tickRate: number): Moment[] {
   const inc = cfg.include;
   const myTeam = r.teams[p];
   if (!myTeam) return [];
   const enemyKills = r.kills.filter((k) => k.attacker === p && k.victim !== p && k.victimTeam !== myTeam);
   const out: Moment[] = [];
 
-  // Multi-kill
-  if (inc.multiKills && enemyKills.length >= inc.minMultiKill) {
-    const n = enemyKills.length;
-    const hs = enemyKills.filter((k) => k.headshot).length;
+  // Multi-kill: over the whole round, else each burst of kills close together.
+  const multiKill = (kills: typeof enemyKills, quick: boolean) => {
+    const n = kills.length;
+    const hs = kills.filter((k) => k.headshot).length;
     const tags = [n >= 5 ? "ace" : `${n}k`];
     if (hs === n) tags.push("all headshots");
-    out.push({ kind: "multikill", ticks: enemyKills.map((k) => k.tick), tags, score: n * n * 10 + hs });
+    out.push({ kind: "multikill", ticks: kills.map((k) => k.tick), tags, score: n * n * 10 + hs, quick });
+  };
+  if (inc.multiKills && enemyKills.length >= inc.minMultiKill) multiKill(enemyKills, false);
+  else if (inc.quickKills) {
+    for (const burst of killBursts(enemyKills, inc.quickKillSec * tickRate)) if (burst.length >= inc.minQuickKill) multiKill(burst, true);
   }
 
   // Clutch: the last one alive on a team that goes on to win, against at least minClutch enemies.
@@ -122,15 +139,27 @@ function momentsFor(r: Round, p: string, cfg: Config): Moment[] {
 /** Folds smaller moments into the big ones of the same round (a wallbang inside a 4k is a tag, not its own clip). */
 function mergeMoments(moments: Moment[]): Moment[][] {
   const big = moments.filter((m) => m.kind === "multikill" || m.kind === "clutch");
-  const groups: Moment[][] = [];
-  if (big.length) groups.push(big);
-  const first = big[0];
-  const lo = Math.min(...big.flatMap((b) => b.ticks));
-  const hi = Math.max(...big.flatMap((b) => b.ticks));
+  const span = (g: Moment[]) => {
+    const ticks = g.flatMap((m) => m.ticks);
+    return { lo: Math.min(...ticks), hi: Math.max(...ticks) };
+  };
+  // A round's multi-kill and clutch are one clip. Quick bursts stay apart, except from a clutch they're part of.
+  const bigGroups: Moment[][] = [];
+  const whole = big.filter((m) => !m.quick);
+  if (whole.length) bigGroups.push(whole);
+  for (const m of big.filter((b) => b.quick)) {
+    const at = span([m]);
+    const over = whole.length ? span(whole) : null;
+    if (over && at.lo <= over.hi && at.hi >= over.lo) whole.unshift(m);
+    else bigGroups.push([m]);
+  }
+  const groups: Moment[][] = [...bigGroups];
+  const spans = bigGroups.map((g) => ({ first: g[0]!, ...span(g) }));
   for (const m of moments) {
     if (big.includes(m)) continue;
-    if (first && m.kind !== "lowlight" && m.ticks.every((t) => t >= lo && t <= hi)) {
-      if (m.kind === "special") for (const t of m.tags) if (!first.tags.includes(t)) first.tags.push(t);
+    const inside = m.kind === "lowlight" ? undefined : spans.find(({ lo, hi }) => m.ticks.every((t) => t >= lo && t <= hi));
+    if (inside) {
+      if (m.kind === "special") for (const t of m.tags) if (!inside.first.tags.includes(t)) inside.first.tags.push(t);
       continue;
     }
     // A kill already in a special-kill clip needs no clip of its own.
@@ -182,9 +211,16 @@ export function findClips(match: Match, cfg: Config): Clip[] {
   const linked = match.players.some((pl) => pl.steamid === cfg.linkedSteamId);
   const subjects = cfg.clipOthers || !linked ? match.players : match.players.filter((pl) => pl.steamid === cfg.linkedSteamId);
   const clips: Clip[] = [];
+  // Clips are saved under their titles, so two alike in a round (two quick 2ks) get a number.
+  const titles = new Map<string, number>();
+  const unique = (title: string) => {
+    const n = (titles.get(title) ?? 0) + 1;
+    titles.set(title, n);
+    return n > 1 ? `${title} (${n})` : title;
+  };
   for (const r of match.rounds) {
     for (const pl of subjects) {
-      for (const group of mergeMoments(momentsFor(r, pl.steamid, cfg))) {
+      for (const group of mergeMoments(momentsFor(r, pl.steamid, cfg, match.tickRate))) {
         const kinds = [...new Set(group.map((m) => m.kind))];
         const tags = [...new Set(group.flatMap((m) => m.tags))];
         const ticks = group.flatMap((m) => m.ticks).sort((a, b) => a - b);
@@ -204,7 +240,7 @@ export function findClips(match: Match, cfg: Config): Clip[] {
           round: r.number,
           kinds,
           tags,
-          title: `R${r.number} ${pl.name} ${tags.join(", ")}`,
+          title: unique(`R${r.number} ${pl.name} ${tags.join(", ")}`),
           score: group.reduce((s, m) => s + m.score, 0),
           parts,
           keyTicks: ticks,

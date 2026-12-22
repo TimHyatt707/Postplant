@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
-import { CS2_DIR, DATA, STEAM, type HudOptions, type RecordOptions, resolveHlaeDir } from "./config.ts";
+import { CS2_DIR, DATA, STEAM, type HudOptions, type RecordOptions, type ViewmodelOptions, resolveHlaeDir } from "./config.ts";
 import type { Clip } from "./highlights.ts";
 import { NetCon, sleep } from "./netcon.ts";
 import { customArgsProblem, sizeVideoKbps, videoArgs, type EncodeInfo } from "./encode.ts";
@@ -27,7 +27,7 @@ function hlaeDir(opts: Pick<RecordOptions, "hlaeDir">): string {
 }
 
 /** The game's csgo folder (demos must be played from inside it). */
-function csgoDir(cs2Exe: string): string {
+export function csgoDir(cs2Exe: string): string {
   return path.resolve(path.dirname(cs2Exe), "../../csgo");
 }
 
@@ -56,7 +56,7 @@ function useWindowedVideoConfigs(saved: Map<string, Buffer>, size: { width: numb
 }
 
 /** Puts back video settings left switched by a recording that didn't finish. */
-function restorePendingVideoConfigs(log: Log): void {
+export function restorePendingVideoConfigs(log: Log): void {
   if (!fs.existsSync(PENDING_VIDEO)) return;
   try {
     const pending = JSON.parse(fs.readFileSync(PENDING_VIDEO, "utf8")) as Record<string, string>;
@@ -117,7 +117,7 @@ function launch(opts: RecordOptions, cs2Exe: string, log: Log, steamid?: string)
 }
 
 /** Sends a command and waits until the console has run it (an echo after it comes back). */
-async function run(con: NetCon, cmd: string, timeoutMs = 10_000): Promise<void> {
+export async function run(con: NetCon, cmd: string, timeoutMs = 10_000): Promise<void> {
   const tag = `DEMOCLIP_ACK_${Math.random().toString(36).slice(2, 8)}`;
   const done = con.waitFor(new RegExp(tag), timeoutMs);
   con.send(cmd);
@@ -133,7 +133,7 @@ async function getCvar(con: NetCon, name: string): Promise<string | null> {
   return l ? l.slice(name.length + 3).trim() : null;
 }
 
-async function waitForGame(con: NetCon, log: Log): Promise<void> {
+export async function waitForGame(con: NetCon, log: Log): Promise<void> {
   await con.connect(240_000);
   // The port opens before the console takes commands: retry until an echo comes back.
   for (let i = 0; ; i++) {
@@ -164,6 +164,8 @@ export function hudCvars(h: HudOptions): [string, string][] {
     ["hud_showtargetid", h.targetNames ? "true" : "false"],
     ["spec_show_xray", h.xray ? "1" : "0"],
   ];
+  // Off with the normal crosshair too. On leaves the player's own choice per grenade alone.
+  if (!h.crosshair || !h.grenadeCrosshair) for (const g of ["fire", "smoke", "flash", "explosive", "decoy"]) out.push([`cl_grenadecrosshair_${g}`, "false"]);
   if (!h.stats) {
     for (const c of [
       "cl_hud_telemetry_frametime_show",
@@ -178,6 +180,16 @@ export function hudCvars(h: HudOptions): [string, string][] {
       out.push([c, "0"]);
   }
   return out;
+}
+
+/**
+ * HLAE's viewmodel override. Demos carry every player's own viewmodel, so CS2's viewmodel_ settings
+ * do nothing here; HLAE's is its own state, and the player's settings stay untouched.
+ */
+export function viewmodelCommands(v: ViewmodelOptions): string[] {
+  if (!v.custom) return ["mirv_viewmodel enabled 0"];
+  const hand = v.hand === "right" ? "0" : v.hand === "left" ? "1" : "*";
+  return [`mirv_viewmodel set ${v.x} ${v.y} ${v.z} ${v.fov} ${hand}`, "mirv_viewmodel enabled 1"];
 }
 
 /** Settings changed for a recording and not yet set back (survives a crash or a killed service). */
@@ -202,7 +214,7 @@ function sameValue(a: string, b: string): boolean {
   return n(a) === n(b);
 }
 
-function quote(s: string): string {
+export function quote(s: string): string {
   return `"${s.replace(/"/g, "'")}"`;
 }
 
@@ -486,6 +498,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
     await sleep(3000);
 
     for (const [name, value] of hudCvars(opts.hud)) await change(name, value);
+    for (const c of viewmodelCommands(opts.viewmodel)) await run(con, c);
     // HLAE's kill feed controls (its own state, not saved by CS2): a long lifetime keeps kills up.
     if (opts.hud.killfeed && opts.hud.killfeedStays) await run(con, "mirv_deathmsg lifetime 600");
     const setup = [
@@ -588,7 +601,7 @@ export async function recordPlan(plan: PlanFile, opts: RecordOptions, log: Log =
     }
   } finally {
     con.send("mirv_cmd clear");
-    for (const c of ["mirv_deathmsg filter clear", "mirv_deathmsg lifetime default", "mirv_deathmsg localPlayer default"]) con.send(c);
+    for (const c of ["mirv_deathmsg filter clear", "mirv_deathmsg lifetime default", "mirv_deathmsg localPlayer default", "mirv_viewmodel enabled 0"]) con.send(c);
     if (restoreCvars.size) {
       try {
         for (const [name, value] of restoreCvars) await run(con, `${name} ${value}`);

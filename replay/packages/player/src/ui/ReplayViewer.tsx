@@ -45,9 +45,11 @@ export interface ReplayViewerProps {
   onClips?: (clips: ReplayClip[], action: "record" | "highlights") => void;
   /** Seconds before and after the moment for "Clip this moment" (default 4 and 2). */
   clipPadding?: { before: number; after: number };
+  /** Shows "Open in CS2": plays the demo in the game from here, following the selected player. Rejects with a readable error. */
+  onOpenInGame?: (tick: number, steamid?: string) => Promise<void>;
 }
 
-export function ReplayViewer({ replay, title, onClose, actions, initialTick, initialSteamId, onClipMoment, onClips, clipPadding }: ReplayViewerProps) {
+export function ReplayViewer({ replay, title, onClose, actions, initialTick, initialSteamId, onClipMoment, onClips, clipPadding, onOpenInGame }: ReplayViewerProps) {
   const map = useMemo(() => getMap(replay.meta.map), [replay]);
   const clock = useMemo(() => {
     const first = replay.rounds[0];
@@ -75,6 +77,23 @@ export function ReplayViewer({ replay, title, onClose, actions, initialTick, ini
   const [markIn, setMarkIn] = useState<number | null>(null);
   const nextClip = useRef(1);
   const [clipNote, setClipNote] = useState("");
+
+  const [opening, setOpening] = useState(false);
+  const [gameError, setGameError] = useState("");
+  const openInGame = async () => {
+    if (!onOpenInGame) return;
+    clock.pause();
+    refresh();
+    setGameError("");
+    setOpening(true);
+    try {
+      await onOpenInGame(Math.round(clock.tick), replay.players[selected]?.steamid);
+    } catch (e) {
+      setGameError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setOpening(false);
+    }
+  };
 
   /** C: start a clip here, or end the one being marked here. */
   const markClip = () => {
@@ -459,6 +478,17 @@ export function ReplayViewer({ replay, title, onClose, actions, initialTick, ini
                 {selected < 0 ? "Select a player to clip" : "Clip this moment"}
               </button>
             )}
+            {onOpenInGame && (
+              <button
+                className="cs2v-dock-btn"
+                disabled={opening}
+                onClick={() => void openInGame()}
+                title={`Play this moment in the game${selected >= 0 ? ` from ${replay.players[selected].name}'s view` : ""}. CS2 closes when you leave the demo.`}
+              >
+                {opening ? "Opening CS2…" : "Open in CS2"}
+              </button>
+            )}
+            {gameError && <span className="cs2v-clip-note" role="alert">{gameError}</span>}
             {actions}
           </Timeline>
         </>

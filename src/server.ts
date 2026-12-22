@@ -273,6 +273,18 @@ const server = http.createServer(async (req, res) => {
       engine.enqueue(path.resolve(file), clipIds, edits ?? [], job);
       return send(res, 200, { ok: true });
     }
+    if (route === "POST /api/cs2/open") {
+      const { file, tick, steamid } = await body<{ file: string; tick?: number; steamid?: string }>(req);
+      if (typeof file !== "string" || !/\.dem$/i.test(file) || !fs.existsSync(file)) return send(res, 400, { error: "Demo not found." });
+      if (tick != null && (!Number.isSafeInteger(tick) || tick < 0)) return send(res, 400, { error: "Bad tick." });
+      if (steamid != null && !/^\d{17}$/.test(steamid)) return send(res, 400, { error: "Bad player." });
+      try {
+        // Answers once the demo is playing (starting CS2 takes a while).
+        return send(res, 200, { ok: true, ...(await engine.openInCs2(file, tick ?? undefined, steamid ?? undefined)) });
+      } catch (e) {
+        return send(res, 409, { error: (e as Error).message });
+      }
+    }
     if (route === "POST /api/watch") {
       const { on, backlog } = await body<{ on: boolean; backlog?: number }>(req);
       engine.setWatching(on, backlog ?? 0);

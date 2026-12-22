@@ -12,6 +12,7 @@ import { editedClip, type Clip, type ClipEdit } from "./highlights.ts";
 import { APP_KIND, APP_VERSION, canSelfUpdate, installApp, latestApp, type AppRelease } from "./update.ts";
 import { BOT_DEMOS, botEnabled, fetchNewBotDemos, hostSettings } from "./bot.ts";
 import { botHost } from "./bot-host.ts";
+import { Cs2Viewer, viewTarget, type ViewerStatus } from "./open-cs2.ts";
 import { adoptCarriedOverJobs } from "./carry-over.ts";
 
 
@@ -68,6 +69,8 @@ export interface Status {
   bot: { ok: boolean; error: string | null; at: number } | null;
   hlae: HlaeStatus;
   app: AppStatus;
+  /** A demo open in CS2 ("Open in CS2"). */
+  viewer: ViewerStatus | null;
 }
 
 export interface AppStatus {
@@ -152,7 +155,7 @@ export class Engine extends EventEmitter {
     super();
     this.cfg = loadConfig();
     this.st = this.loadState();
-    this.status = { phase: "idle", watching: this.st.watching ?? false, demo: null, clip: null, queue: [], lastCheck: null, error: null, bot: null, hlae: this.localHlae(), app: { version: APP_VERSION, kind: APP_KIND, canInstall: canSelfUpdate(), latest: null, page: null, checkedAt: null, busy: null, error: null } };
+    this.status = { phase: "idle", watching: this.st.watching ?? false, demo: null, clip: null, queue: [], lastCheck: null, error: null, bot: null, hlae: this.localHlae(), app: { version: APP_VERSION, kind: APP_KIND, canInstall: canSelfUpdate(), latest: null, page: null, checkedAt: null, busy: null, error: null }, viewer: null };
   }
 
   private appRelease: AppRelease | null = null;
@@ -424,6 +427,24 @@ export class Engine extends EventEmitter {
     this.poke();
   }
 
+  private readonly viewer = new Cs2Viewer(
+    (s) => this.log(s),
+    () => {
+      this.setStatus({ viewer: this.viewer.status });
+      if (!this.viewer.status) this.poke();
+    },
+  );
+
+  /** Plays a demo in CS2 at a tick (default: the first round), following a player when they're in it. */
+  async openInCs2(file: string, tick?: number, steamid?: string): Promise<{ player: string | null }> {
+    if (this.busy) throw new Error("Postplant is recording with CS2 right now; wait until it's done.");
+    const demo = path.resolve(file);
+    const target = viewTarget(buildPlan(demo, this.cfg, {}, (s) => this.log(s)).match, tick, steamid);
+    // Its own port, so a recording never mistakes this CS2 (without HLAE) for one it can use.
+    await this.viewer.open(demo, target, this.cfg.record.netconPort + 1);
+    return { player: target.player };
+  }
+
   /** Stops after the clip being recorded; drops the queue. */
   stop(): void {
     this.tasks = [];
@@ -590,7 +611,7 @@ export class Engine extends EventEmitter {
       }
       while (this.tasks.length && !this.updatingApp) {
         // Never take over CS2 while someone is playing.
-        if (cs2Running()) {
+        if (this.viewer.active || cs2Running()) {
           if (this.status.phase !== "waiting-cs2") this.log("CS2 is open: waiting until it closes");
           this.setStatus({ phase: "waiting-cs2" });
           break;
