@@ -567,7 +567,7 @@ function clipCard(c) {
       c.linked ? h("span", { class: "mine" }, "YOU") : null,
       h("span", { class: "len" }, fmtLen(c.seconds)),
     ),
-    h("div", { class: "card-body" }, h("div", { class: "card-title" }, h("span", { class: "round" }, `R${c.round}`), h("span", { class: "name" }, c.player), c.demoFile ? h("button", { class: "link to-replay", title: `Watch round ${c.round} in the 2D replay with ${c.player} selected`, onclick: (e) => (e.stopPropagation(), openClipReplay(c)) }, "2D Replay") : null), kindChips(c.kinds, c.tags), variantNote(c)),
+    h("div", { class: "card-body" }, h("div", { class: "card-title" }, h("span", { class: "round" }, `R${c.round}`), h("span", { class: "card-player" }, c.player), c.demoFile ? h("button", { class: "link to-replay", title: `Watch round ${c.round} in the 2D replay with ${c.player} selected`, onclick: (e) => (e.stopPropagation(), openClipReplay(c)) }, "2D Replay") : null), kindChips(c.kinds, c.tags), variantNote(c)),
   );
 }
 
