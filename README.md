@@ -169,10 +169,14 @@ the stitch gap are recorded as separate parts and joined into one clip.
 
 ## Recording
 
-- **Resolution**: your own in-game resolution and aspect ratio (4:3 stretched and so on), or a
-  fixed size for recording. Frame rate 30, 60 or 120.
-- **Codec and encoder**: H.264 plays everywhere; H.265 gives smaller files at the same quality.
-  CPU (x264/x265) or an AMD, NVIDIA or Intel GPU's encoder; only the ones that work on this PC are
+- **Resolution**: your own in-game resolution, or a fixed size for recording. Frame rate 30, 60 or 120.
+- **Stretch**: off by default, so 4:3 clips stay 4:3. HLAE saves the frame as CS2 draws it, before the
+  graphics card stretches it, so ffmpeg stretches the clip instead: to your main monitor's size, or to
+  16:9, 16:10 or 21:9. Works with any resolution. Custom ffmpeg options with a filter of their own
+  (`-vf`) aren't stretched.
+- **Codec and encoder**: H.264 plays everywhere; H.265 gives smaller files at the same quality;
+  AV1 (experimental) smaller still, but fewer players and editors open it, and GPUs need to be recent.
+  CPU (x264/x265/SVT-AV1) or an AMD, NVIDIA or Intel GPU's encoder; only the ones that work on this PC are
   offered. **Size control**: constant quality (CRF, one quality scale for all encoders; size
   follows the action), a target bitrate (predictable size per minute) or a **file size limit**: each
   clip gets the video bitrate that fits its length into the size (5–500 MB) with the chosen audio
@@ -198,6 +202,7 @@ the stitch gap are recorded as separate parts and joined into one clip.
   saw, but it can play weapon switches twice. Your own CS2 setting is put back afterwards.
 - **Clips folder**: anywhere, with a subfolder per match or all clips in one folder with the date
   and map in their names. Each folder's `clips.json` lists its clips.
+- **Play clips as soon as I open them**: on by default; off, a clip waits for you to press play.
 - **Advanced**: your own ffmpeg video options instead of codec, encoder and quality (no double
   quotes: write `{QUOTE}`; the output file is added), and extra CS2 launch options.
 
@@ -221,6 +226,7 @@ in the game end up.
 | `src/parse.ts` | Reads a demo with [demoparser2](https://github.com/LaihoE/demoparser): rounds, kills, players, positions. Results are cached in `cache/`. |
 | `src/highlights.ts`, `src/plan.ts` | Finds the highlights per round and turns them into clips: start and end ticks, parts to stitch, names and tags. |
 | `src/record.ts` | Starts or reuses CS2 through HLAE, plays the demo over the remote console, records each part and joins them with ffmpeg. |
+| `src/stretch.ts` | The size clips are stretched to, and the monitor's size. |
 | `src/encode.ts` | ffmpeg options for each codec and encoder, and which encoders work on this PC. |
 | `src/hlae.ts` | Installs and updates HLAE and ffmpeg from their GitHub releases, checking each download's SHA-256. |
 | `src/hide.ts` | Hiding CS2 while it records: off-screen window, no focus, muted in the Windows mixer. |

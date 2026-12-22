@@ -11,7 +11,8 @@ import type { ClipEdit } from "./highlights.ts";
 import { botEnabled, botLink, botStatus, manageBot } from "./bot.ts";
 import { botHost } from "./bot-host.ts";
 import { ENCODER_LABELS, customArgsProblem, estimateSize, workingEncoders } from "./encode.ts";
-import { encodeInfo, ffmpegPath } from "./record.ts";
+import { encodeInfo, ffmpegPath, gameResolution } from "./record.ts";
+import { monitorSize } from "./stretch.ts";
 
 const PORT = Number(process.env.DEMOCLIP_PORT ?? 8741);
 const UI = path.join(ROOT, "ui");
@@ -184,7 +185,7 @@ const server = http.createServer(async (req, res) => {
     if (route === "GET /api/status") return send(res, 200, { product: "Postplant", ...engine.status });
     if (route === "GET /api/settings") {
       const cfg = engine.cfg;
-      return send(res, 200, { settings: readSettings(), defaults: defaultSettings(), effective: { linkedSteamId: cfg.linkedSteamId, folders: cfg.watch.folders, outDir: cfg.record.outDir }, checks: checks(cfg) });
+      return send(res, 200, { settings: readSettings(), defaults: defaultSettings(), effective: { linkedSteamId: cfg.linkedSteamId, folders: cfg.watch.folders, outDir: cfg.record.outDir, gameSize: gameResolution(cfg.linkedSteamId), monitor: await monitorSize() }, checks: checks(cfg) });
     }
     if (route === "PUT /api/settings") {
       const next = await body<Config>(req);
@@ -205,7 +206,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (route === "POST /api/estimate") {
       const { record } = await body<{ record: Config["record"] }>(req);
-      const now = encodeInfo({ ...engine.cfg.record, ...record }, engine.cfg.linkedSteamId);
+      const now = encodeInfo({ ...engine.cfg.record, ...record }, await monitorSize(), engine.cfg.linkedSteamId);
       const past = engine
         .library()
         .filter((c) => c.enc && c.bytes)
@@ -420,4 +421,5 @@ server.listen(PORT, "127.0.0.1", () => {
   engine.log(`Postplant on ${url}`);
   if (!process.argv.includes("--no-open")) spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore" }).unref();
   void engine.run();
+  void monitorSize(); // ready by the time the settings ask for it
 });
