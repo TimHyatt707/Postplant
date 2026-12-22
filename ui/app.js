@@ -332,11 +332,11 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !replayDialog.open && !modal.classList.contains("hidden")) closeModal();
 });
 
-function openReplay(file, { tick, steamid = state.settings?.effective.linkedSteamId, onClip, onClips } = {}) {
+function openReplay(file, { tick, steamid = state.settings?.effective.linkedSteamId, onClip, onClips, back = onClip || onClips ? "Back to highlights" : "Back to demos" } = {}) {
   if (replayDialog.open) return;
   const name = file.split(/[\\/]/).pop();
   const frame = h("iframe", { title: "2D replay", src: "/replay/index.html" });
-  const close = h("button", { autofocus: true, onclick: () => replayDialog.close() }, onClip || onClips ? "Back to highlights" : "Back to demos");
+  const close = h("button", { autofocus: true, onclick: () => replayDialog.close() }, back);
   fill(replayDialog, h("div", { class: "dialog-head" }, h("h3", { id: "replay-title" }, "2D Replay"), close), frame);
 
   const receive = (event) => {
@@ -514,6 +514,17 @@ function kindChips(kinds, tags) {
   );
 }
 
+/** The clip's round in the 2D replay, just before its moment, with its player selected. */
+function openClipReplay(c) {
+  document.querySelector("#modal video")?.pause();
+  // Clip ids end in the moment's tick, or in the first and last tick for clips with their own times.
+  const own = /-t(\d+)-\d+$/.exec(c.id);
+  const moment = /-(\d+)$/.exec(c.id);
+  const before = (state.settings?.settings.padBeforeSec ?? 4) * 64;
+  const tick = own ? Number(own[1]) : moment ? Math.max(0, Math.round(Number(moment[1]) - before)) : undefined;
+  openReplay(c.demoFile, { tick, steamid: c.steamid, back: "Back to clips" });
+}
+
 function openPlayer(c) {
   openModal(
     h(
@@ -525,6 +536,7 @@ function openPlayer(c) {
         "div",
         { class: "dialog-foot" },
         h("div", { class: "grow" }, kindChips(c.kinds, c.tags)),
+        h("button", { disabled: !c.demoFile, title: c.demoFile ? `Watch round ${c.round} in the 2D replay with ${c.player} selected` : "This clip's demo was deleted or moved", onclick: () => openClipReplay(c) }, "2D Replay"),
         h("button", { onclick: () => api("POST", "/api/reveal", { clip: c.file }) }, "Show in folder"),
         h(
           "button",
@@ -547,7 +559,7 @@ function openPlayer(c) {
 function clipCard(c) {
   return h(
     "div",
-    { class: "card", onclick: () => openPlayer(c), tabindex: 0, onkeydown: (e) => e.key === "Enter" && openPlayer(c) },
+    { class: "card", onclick: () => openPlayer(c), tabindex: 0, onkeydown: (e) => e.key === "Enter" && e.target === e.currentTarget && openPlayer(c) },
     h(
       "div",
       { class: "thumb" },
@@ -555,7 +567,7 @@ function clipCard(c) {
       c.linked ? h("span", { class: "mine" }, "YOU") : null,
       h("span", { class: "len" }, fmtLen(c.seconds)),
     ),
-    h("div", { class: "card-body" }, h("div", { class: "card-title" }, h("span", { class: "round" }, `R${c.round}`), c.player), kindChips(c.kinds, c.tags), variantNote(c)),
+    h("div", { class: "card-body" }, h("div", { class: "card-title" }, h("span", { class: "round" }, `R${c.round}`), h("span", { class: "card-player" }, c.player), c.demoFile ? h("button", { class: "link to-replay", title: `Watch round ${c.round} in the 2D replay with ${c.player} selected`, onclick: (e) => (e.stopPropagation(), openClipReplay(c)) }, "2D Replay") : null), kindChips(c.kinds, c.tags), variantNote(c)),
   );
 }
 
@@ -674,7 +686,8 @@ function renderClips() {
           h(
             "section",
             { class: "match" },
-            h("div", { class: "match-head" }, h("h3", {}, mapName(list[0].map)), h("span", {}, fmtDate(list[0].demoTime)), h("span", {}, demo.split(/[\\/]/).pop())),
+            h("div", { class: "match-head" }, h("h3", {}, mapName(list[0].map)), h("span", {}, fmtDate(list[0].demoTime)), h("span", {}, demo.split(/[\\/]/).pop()),
+              h("button", { disabled: !list[0].demoFile, title: list[0].demoFile ? "Watch the whole match in the 2D replay" : "This match's demo was deleted or moved", onclick: () => openReplay(list[0].demoFile, { back: "Back to clips" }) }, "2D Replay")),
             h("div", { class: "grid" }, list.map(clipCard)),
           ),
         )
@@ -698,6 +711,14 @@ function renderClipsDebounced() {
   clipsTimer = setTimeout(() => state.view === "clips" && renderClips(), 200);
 }
 
+/** Like loadLibrary, but only redraws when something changed (redrawing reloads every thumbnail). */
+async function refreshLibrary() {
+  const now = await api("GET", "/api/library");
+  if (JSON.stringify(now) === JSON.stringify(state.library)) return;
+  state.library = now;
+  if (state.view === "clips") renderClips();
+}
+
 async function loadLibrary() {
   state.library = await api("GET", "/api/library");
   if (state.view === "clips") renderClips();
@@ -708,8 +729,9 @@ function demoBadge(d) {
   if (d.queued) return h("span", { class: "badge queued" }, "Queued");
   const j = d.job;
   if (!j) return h("span", { class: "badge new" }, "New");
-  const label = { done: plural(j.clips?.length ?? 0, "clip"), "no-clips": "No highlights", skipped: "Not clipped", failed: `Failed (${j.attempts}/3)` }[j.status];
-  if (j.status === "done" && j.clips?.length) return h("button", { class: "badge done", title: "Show this demo's clips", onclick: () => showDemoClips(d) }, label);
+  const label = { done: plural(d.clips, "clip"), "no-clips": "No highlights", skipped: "Not clipped", failed: `Failed (${j.attempts}/3)` }[j.status];
+  if (j.status === "done" && !d.clips) return h("span", { class: "badge skipped", title: "Its clips were deleted or moved out of the clips folder" }, label);
+  if (j.status === "done") return h("button", { class: "badge done", title: "Show this demo's clips", onclick: () => showDemoClips(d) }, label);
   return h("span", { class: `badge ${j.status}`, title: j.error ?? "" }, label);
 }
 
@@ -859,6 +881,13 @@ function cs2Button(target) {
     },
     "Open in CS2",
   );
+}
+
+async function refreshDemos() {
+  const now = await api("GET", "/api/demos");
+  if (JSON.stringify(now) === JSON.stringify(state.demos)) return;
+  state.demos = now;
+  if (state.view === "demos") renderDemos();
 }
 
 async function loadDemos() {
@@ -2446,6 +2475,13 @@ function go(view) {
 document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => go(b.dataset.view)));
 
 // ---------- live updates ----------
+// Clips or demos may have been deleted in Explorer in the meantime. Redrawn only if so: a redraw
+// would swallow the click that brought the window to the front.
+window.addEventListener("focus", () => {
+  if (state.view === "demos") refreshDemos().catch(() => {});
+  if (state.view === "clips") refreshLibrary().catch(() => {});
+});
+
 function connect() {
   const es = new EventSource("/api/events");
   es.addEventListener("status", (e) => {

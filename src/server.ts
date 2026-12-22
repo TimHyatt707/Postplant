@@ -351,7 +351,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 400, { error: (e as Error).message });
       }
     }
-    if (route === "GET /api/library") return send(res, 200, engine.library());
+    if (route === "GET /api/library") return send(res, 200, engine.libraryWithDemos());
     if (route === "DELETE /api/clips") {
       engine.deleteClip(url.searchParams.get("file") ?? "");
       return send(res, 200, { ok: true });
