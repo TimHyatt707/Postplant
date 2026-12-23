@@ -3,15 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { createRequire } from "node:module";
 import { DATA } from "./config.ts";
-
-const require = createRequire(import.meta.url);
-const dp = require("@laihoe/demoparser2") as {
-  parseHeader(file: string): Record<string, string>;
-  parseEvents(file: string, events: string[], playerProps?: string[], otherProps?: string[]): Record<string, unknown>[];
-  parseTicks(file: string, props: string[], ticks?: number[]): Record<string, unknown>[];
-};
+import { sandboxHeader, sandboxMatch } from "./parser/sandbox.ts";
 
 export const TEAM_T = 2;
 export const TEAM_CT = 3;
@@ -67,96 +60,18 @@ export interface Match {
   rounds: Round[];
 }
 
-const num = (v: unknown) => (typeof v === "number" ? v : Number(v ?? 0));
-const str = (v: unknown) => (v == null ? "" : String(v));
-const teamOf = (v: unknown) => (v === "T" ? TEAM_T : v === "CT" ? TEAM_CT : num(v));
-
 function cacheFile(demoPath: string): string {
   const st = fs.statSync(demoPath);
   const key = createHash("sha1").update(`${path.basename(demoPath)}|${st.size}|${st.mtimeMs}|${MODEL_VERSION}`).digest("hex").slice(0, 16);
   return path.join(DATA, "cache", `${key}.match.json`);
 }
 
-/** Smaller files (an empty one, say, as a download starts) crash the parser, and Postplant with it, instead of failing. */
+/** A demo still being downloaded may be too small to pass to the parser. */
 const MIN_DEMO_BYTES = 16;
 
 export function readMatch(demoPath: string): Match {
   if (fs.statSync(demoPath).size < MIN_DEMO_BYTES) throw new Error("This demo is empty or not finished downloading.");
-  const header = dp.parseHeader(demoPath);
-  const events = dp.parseEvents(demoPath, ["round_start", "round_freeze_end", "round_end", "player_death", "bomb_defused"], ["team_num", "flash_duration"]);
-  events.sort((a, b) => num(a.tick) - num(b.tick));
-  const of = (name: string) => events.filter((e) => e.event_name === name);
-  const lastTick = events.length ? num(events.at(-1)!.tick) : 0;
-
-  // A round runs from one round_start to the next.
-  const starts = of("round_start");
-  const rounds: Round[] = [];
-  for (const [i, s] of starts.entries()) {
-    const start = num(s.tick);
-    const next = i + 1 < starts.length ? num(starts[i + 1]!.tick) : lastTick + 1;
-    const inRound = (e: Record<string, unknown>) => num(e.tick) >= start && num(e.tick) < next;
-    const freeze = of("round_freeze_end").find(inRound);
-    const end = of("round_end").find(inRound);
-    rounds.push({
-      number: 0,
-      startTick: start,
-      freezeEndTick: freeze ? num(freeze.tick) : start,
-      endTick: end ? num(end.tick) : -1,
-      lastTick: next - 1,
-      winner: end ? teamOf(end.winner) : 0,
-      reason: end ? str(end.reason) : "",
-      kills: of("player_death")
-        .filter(inRound)
-        .map((k) => ({
-          tick: num(k.tick),
-          attacker: k.attacker_steamid ? str(k.attacker_steamid) : null,
-          victim: str(k.user_steamid),
-          attackerTeam: num(k.attacker_team_num),
-          victimTeam: num(k.user_team_num),
-          weapon: str(k.weapon),
-          headshot: Boolean(k.headshot),
-          wallbang: num(k.penetrated) > 0,
-          throughSmoke: Boolean(k.thrusmoke),
-          noscope: Boolean(k.noscope),
-          attackerBlind: Boolean(k.attackerblind),
-          victimFlash: num(k.user_flash_duration),
-        })),
-      defuses: of("bomb_defused")
-        .filter(inRound)
-        .map((d) => ({ tick: num(d.tick), steamid: str(d.user_steamid) })),
-      teams: {},
-      alive: [],
-      slots: {},
-    });
-  }
-  // Only rounds that were played (freeze time ended or someone died), numbered in order.
-  const played = rounds.filter((r) => r.freezeEndTick > r.startTick || r.kills.length);
-  played.forEach((r, i) => (r.number = i + 1));
-
-  // Teams, alive and slots at each freeze end.
-  const ticks = played.map((r) => r.freezeEndTick);
-  const players = new Map<string, string>();
-  if (ticks.length) {
-    for (const row of dp.parseTicks(demoPath, ["team_num", "is_alive", "user_id"], ticks)) {
-      const r = played[ticks.indexOf(num(row.tick))];
-      const id = str(row.steamid);
-      if (!r || !id || id === "0") continue;
-      const team = num(row.team_num);
-      if (team !== TEAM_T && team !== TEAM_CT) continue;
-      r.teams[id] = team;
-      r.slots[id] = num(row.user_id);
-      if (row.is_alive) r.alive.push(id);
-      players.set(id, str(row.name));
-    }
-  }
-  return {
-    version: MODEL_VERSION,
-    map: str(header.map_name),
-    tickRate: 64,
-    source: path.basename(demoPath),
-    players: [...players].map(([steamid, name]) => ({ steamid, name })),
-    rounds: played,
-  };
+  return { ...sandboxMatch(demoPath), version: MODEL_VERSION, source: path.basename(demoPath) };
 }
 
 const headerMaps = new Map<string, string>();
@@ -167,7 +82,7 @@ export function demoMap(demoPath: string, size: number, mtime: number): string {
   let map = headerMaps.get(key);
   if (map === undefined) {
     try {
-      map = size < MIN_DEMO_BYTES ? "" : str(dp.parseHeader(demoPath).map_name);
+      map = size < MIN_DEMO_BYTES ? "" : sandboxHeader(demoPath);
     } catch {
       map = "";
     }
