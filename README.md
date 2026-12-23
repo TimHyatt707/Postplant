@@ -128,7 +128,13 @@ competitive demos as soon as Valve has them, using a Steam bot account. In **Set
 - **Separate**: one running all the time in Docker on a server or PC (see the bot's
   [install guide](https://github.com/noman1000/cs2-match-bot/blob/main/INSTALL-DOCKER.md)). Enter
   its address and `BOT_TOKEN` and click **Test**; logging in and players are managed the same way.
-  **Fetch** (newest 5, 10, 25 or all) downloads older matches it has.
+  **Fetch** (newest 5, 10, 25 or all) downloads older matches it has. The connection is encrypted with
+  a key made from the token; a bot from before that works too, but Postplant won't send it a Steam
+  login over the network until it's updated.
+
+The API key and `BOT_TOKEN` are encrypted in `config.json` by Windows for your account, and so is the
+built-in bot's Steam login. On another PC or Windows account (the portable app on a USB stick, say)
+the keys have to be entered and the bot logged in again.
 
 Demos land in `bot-demos` next to the settings. While Watch is on, matches played after it was
 turned on are clipped like any other demo; older ones show up under **Demos** to clip by hand. Tick
@@ -157,9 +163,12 @@ Per round, for the linked account (every player with **Clip other players** / `-
 | Multi-kill over a round | `minMultiKill`+ kills in a round, however far apart (default 3) |
 | Quick multi-kill | `minQuickKill`+ kills (default 3), each within `quickKillSec` seconds (default 6) of the last (off by default) |
 | Clutch | last alive against `minClutch`+ enemies (default 2), round won |
-| Special | wallbang, through smoke, noscope, while blind, knife, zeus |
+| Special | wallbang, through smoke, noscope, while blind, knife, zeus; a player's special kills in a round share one clip |
 | Kill | every kill (off by default) |
 | Lowlight | team kill, suicide or fall, bomb, died blind, knifed, tased (off by default) |
+
+To join other clips of the same player in a round, tick them in the highlights and click **Combine**
+under the timeline; **Separate again** undoes it.
 
 For fast kills only, turn on **Quick multi-kills** and turn off **Multi-kills over a round**. With both
 on, a round that has enough kills overall is one clip; quick ones are found in the other rounds.
@@ -246,6 +255,7 @@ in the game end up.
 | `src/bot.ts` | Talking to the match bot: status, management, fetching demos. |
 | `src/app-window.ts` | Brings the app's window up, and opens links in the default browser. |
 | `src/open-cs2.ts` | "Open in CS2": plays a demo in the game and closes it afterwards. |
+| `src/bot-connection.ts` | The encrypted connection to the bot. |
 | `src/bot-host.ts` | Running the match bot inside Postplant. |
 | `src/server.ts`, `ui/` | The local service on 127.0.0.1:8741 and the main interface. |
 | `replay/` | The React and PixiJS replay interface, parser worker, radar assets, and replay format. Vite builds it into `ui/replay/` for the local service and Windows bundle. |

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { checkJobRecord, defaultSettings, withJobRecord } from "./config.ts";
-import { findClips, killBursts } from "./highlights.ts";
+import { editedClip, findClips, killBursts } from "./highlights.ts";
 import { viewTarget } from "./open-cs2.ts";
 import type { Match, Round } from "./parse.ts";
 import { hudCvars, viewmodelCommands } from "./record.ts";
@@ -51,6 +51,24 @@ test("a round that counts as a whole isn't clipped again as a burst", () => {
 test("a special kill inside a burst is a tag; one outside keeps its own clip", () => {
   const clips = findClips(match([0, 2, 4, 60], {}, [{}, { wallbang: true }, {}, { throughSmoke: true }]), config({}));
   expect(clips.map((c) => c.tags)).toEqual([["3k", "wallbang", "ak47"], ["through smoke", "ak47"]]);
+});
+
+test("a player's special kills in a round are one clip, cut into parts when far apart", () => {
+  const smoke = { throughSmoke: true, weapon: "p250" };
+  const [clip, ...rest] = findClips(match([0, 13], {}, [smoke, smoke]), config({}));
+  expect(rest).toEqual([]);
+  expect(clip).toMatchObject({ kinds: ["special"], tags: ["2k", "through smoke", "p250"], title: "R1 me 2k, through smoke, p250" });
+  expect(clip!.parts).toHaveLength(2);
+  // A clip of only the first kill, recorded before, isn't taken for this one.
+  expect(clip!.id).not.toBe(findClips(match([0], {}, [smoke]), config({}))[0]!.id);
+});
+
+test("clips combined by hand keep their kinds, and anything else is a custom clip", () => {
+  const parts = [{ startTick: 1000, endTick: 1200 }, { startTick: 2000, endTick: 2200 }];
+  const edit = { steamid: ME, round: 1, parts, tags: ["2k"] };
+  const joined = editedClip(match([0, 16]), config({}), { ...edit, kinds: ["special", "multikill"] });
+  expect(joined).toMatchObject({ kinds: ["multikill", "special"], tags: ["2k"], parts });
+  expect(editedClip(match([0, 16]), config({}), { ...edit, kinds: ["nonsense"] as never }).kinds).toEqual(["custom"]);
 });
 
 test("a burst during a clutch is part of the clutch clip", () => {

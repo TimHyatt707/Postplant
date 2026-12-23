@@ -3,9 +3,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { EventEmitter } from "node:events";
-import { DATA, loadConfig, resolveHlaeDir, withJobRecord, type Config, type JobRecordOptions } from "./config.ts";
+import { DATA, encryptSavedKeys, loadConfig, unreadableKeys, resolveHlaeDir, withJobRecord, type Config, type JobRecordOptions } from "./config.ts";
 import { hasFfmpeg, installFfmpeg, installHlae, installedVersion, latestHlae, newer, type Release } from "./hlae.ts";
-import { buildPlan } from "./plan.ts";
+import { buildPlan, type BuiltPlan } from "./plan.ts";
 import { demoMap, demoPlayedAt } from "./parse.ts";
 import { cs2Running, recordPlan, readLibraryIndex, type ClipRecord } from "./record.ts";
 import { editedClip, type Clip, type ClipEdit } from "./highlights.ts";
@@ -348,7 +348,7 @@ export class Engine extends EventEmitter {
 
   /** Deletes a demo from the list (to the Recycle Bin). Its clips stay, and the match bot won't fetch it again. */
   async deleteDemo(file: string): Promise<void> {
-    const demo = this.listDemos().find((d) => d.file === path.resolve(file));
+    const demo = (await this.listDemos()).find((d) => d.file === path.resolve(file));
     if (!demo) throw new Error("That demo isn't in your demo folders.");
     if (this.inUse(demo.file)) throw new Error("That demo is in use: it's queued, being clipped or open in CS2.");
     await recycle(demo.file);
@@ -383,17 +383,18 @@ export class Engine extends EventEmitter {
     this.st.watching = on;
     this.saveState();
     this.log(on ? "watching for new demos" : "stopped watching");
-    if (on && backlog) this.queueBacklog(backlog);
+    if (on && backlog) void this.queueBacklog(backlog).catch((e) => this.log(`couldn't queue older demos: ${(e as Error).message}`));
     this.setStatus({ watching: on });
     this.poke();
   }
 
   /** Clips the newest N demos that were skipped as old. */
-  private queueBacklog(n: number): void {
-    for (const d of this.listDemos().filter((d) => this.st.jobs[d.file]?.status === "skipped" || !this.st.jobs[d.file]).slice(0, n)) {
+  private async queueBacklog(n: number): Promise<void> {
+    for (const d of (await this.listDemos()).filter((d) => !this.inUse(d.file) && (this.st.jobs[d.file]?.status === "skipped" || !this.st.jobs[d.file])).slice(0, n)) {
       delete this.st.jobs[d.file];
       this.tasks.push({ demo: d.file, clipIds: null });
     }
+    this.poke();
   }
 
   private demoFolders(): string[] {
@@ -413,8 +414,9 @@ export class Engine extends EventEmitter {
     });
   }
 
-  listDemos(): DemoInfo[] {
+  async listDemos(): Promise<DemoInfo[]> {
     const out: DemoInfo[] = [];
+    const maps: Promise<string>[] = [];
     // By file name, like the Clips page, so they're still found after the demo has moved.
     const clips = new Map<string, number>();
     const key = (file: string) => path.basename(file).toLowerCase();
@@ -425,18 +427,20 @@ export class Engine extends EventEmitter {
         const file = path.join(dir, name);
         try {
           const st = fs.statSync(file);
-          out.push({ file, name, folder: dir, size: st.size, mtime: st.mtimeMs, playedAt: demoPlayedAt(file, st.mtimeMs), map: demoMap(file, st.size, st.mtimeMs), fromBot: dir === path.resolve(BOT_DEMOS), clips: clips.get(key(name)) ?? 0, job: this.st.jobs[file] ?? null, queued: this.tasks.some((t) => t.demo === file) });
+          out.push({ file, name, folder: dir, size: st.size, mtime: st.mtimeMs, playedAt: demoPlayedAt(file, st.mtimeMs), map: "", fromBot: dir === path.resolve(BOT_DEMOS), clips: clips.get(key(name)) ?? 0, job: this.st.jobs[file] ?? null, queued: this.tasks.some((t) => t.demo === file) });
+          maps.push(demoMap(file, st.size, st.mtimeMs));
         } catch {
           // gone between listing and stat
         }
       }
     }
+    for (const [i, map] of maps.entries()) out[i]!.map = await map;
     // Newest match first: download dates jump around when older matches are downloaded later.
     return out.sort((a, b) => b.playedAt - a.playedAt || b.mtime - a.mtime);
   }
 
   /** Every highlight in a demo, marking the ones already recorded. */
-  planDemo(file: string): {
+  async planDemo(file: string): Promise<{
     map: string;
     linkedSteamId: string;
     tickRate: number;
@@ -446,9 +450,9 @@ export class Engine extends EventEmitter {
     rounds: TimelineRound[];
     clips: (Clip & { recorded: boolean })[];
     recordedIds: string[];
-  } {
+  }> {
     // Every player's highlights: the picker shows the linked account's first and the rest on request.
-    const plan = buildPlan(file, { ...this.cfg, clipOthers: true }, {}, (s) => this.log(s));
+    const plan = await buildPlan(file, { ...this.cfg, clipOthers: true }, {}, (s) => this.log(s));
     const recorded = new Set(this.library().filter((c) => c.demo === path.resolve(file)).map((c) => c.id));
     const rounds = plan.match.rounds.map((r) => ({
       number: r.number,
@@ -474,9 +478,9 @@ export class Engine extends EventEmitter {
   }
 
   /** The clips a hand-picked run records: highlights by id, plus timeline edits. Throws on a bad edit. */
-  private pickedClips(demo: string, clipIds: string[], edits: ClipEdit[], record?: JobRecordOptions): { plan: ReturnType<typeof buildPlan>; clips: Clip[] } {
+  private async pickedClips(demo: string, clipIds: string[], edits: ClipEdit[], record?: JobRecordOptions): Promise<{ plan: BuiltPlan; clips: Clip[] }> {
     // Every player's highlights, as the picker showed them (with this job's music play-out).
-    const plan = buildPlan(demo, { ...this.cfg, clipOthers: true, record: withJobRecord(this.cfg.record, record) }, {}, (s) => this.log(s));
+    const plan = await buildPlan(demo, { ...this.cfg, clipOthers: true, record: withJobRecord(this.cfg.record, record) }, {}, (s) => this.log(s));
     const byId = new Map(plan.clips.map((c) => [c.id, c]));
     const clips = clipIds.map((id) => byId.get(id)).filter((c): c is Clip => !!c);
     for (const e of edits) clips.push(editedClip(plan.match, this.cfg, e, e.base ? byId.get(e.base) : undefined));
@@ -485,8 +489,8 @@ export class Engine extends EventEmitter {
   }
 
   /** Throws if any edit doesn't fit the demo, before it's queued. */
-  checkEdits(demo: string, edits: ClipEdit[]): void {
-    if (edits.length) this.pickedClips(demo, [], edits);
+  async checkEdits(demo: string, edits: ClipEdit[]): Promise<void> {
+    if (edits.length) await this.pickedClips(demo, [], edits);
   }
 
   enqueue(demo: string, clipIds: string[] | null, edits: ClipEdit[] = [], record?: JobRecordOptions): void {
@@ -508,9 +512,14 @@ export class Engine extends EventEmitter {
 
   /** Plays a demo in CS2 at a tick (default: the first round), following a player when they're in it. */
   async openInCs2(file: string, tick?: number, steamid?: string): Promise<{ player: string | null }> {
-    if (this.busy) throw new Error("Postplant is recording with CS2 right now; wait until it's done.");
+    const free = () => {
+      if (this.busy) throw new Error("Postplant is recording with CS2 right now; wait until it's done.");
+    };
+    free();
     const demo = path.resolve(file);
-    const target = viewTarget(buildPlan(demo, this.cfg, {}, (s) => this.log(s)).match, tick, steamid);
+    const target = viewTarget((await buildPlan(demo, this.cfg, {}, (s) => this.log(s))).match, tick, steamid);
+    // A recording may have started while the demo was read.
+    free();
     // Its own port, so a recording never mistakes this CS2 (without HLAE) for one it can use.
     await this.viewer.open(demo, target, this.cfg.record.netconPort + 1);
     return { player: target.player };
@@ -561,11 +570,11 @@ export class Engine extends EventEmitter {
   }
 
   /** New demos for the watcher: not seen before, settled, and not older than when watching began. */
-  private scan(): void {
-    for (const d of this.listDemos()) {
+  private async scan(): Promise<void> {
+    for (const d of await this.listDemos()) {
       const j = this.st.jobs[d.file];
       if (j && (j.status !== "failed" || j.attempts >= MAX_ATTEMPTS)) continue;
-      if (Date.now() - d.mtime < SETTLE_MS || d.queued || d.file === this.status.demo) continue;
+      if (Date.now() - d.mtime < SETTLE_MS || this.inUse(d.file)) continue;
       if (!j && d.mtime < this.st.since) {
         this.st.jobs[d.file] = { status: "skipped", at: Date.now(), attempts: 0 };
         continue;
@@ -628,10 +637,10 @@ export class Engine extends EventEmitter {
     try {
       let plan;
       if (t.clipIds) {
-        const picked = this.pickedClips(t.demo, t.clipIds, t.edits ?? [], t.record);
+        const picked = await this.pickedClips(t.demo, t.clipIds, t.edits ?? [], t.record);
         plan = picked.plan;
         plan.clips = picked.clips;
-      } else plan = buildPlan(t.demo, this.cfg, { max: this.cfg.watch.maxClipsPerMatch }, (s) => this.log(s));
+      } else plan = await buildPlan(t.demo, this.cfg, { max: this.cfg.watch.maxClipsPerMatch }, (s) => this.log(s));
       this.log(`${path.basename(t.demo)}: ${plan.map}, ${plan.clips.length} clips`);
       const job: Job = { status: "no-clips", at: Date.now(), attempts: 0, map: plan.map };
       if (plan.clips.length) {
@@ -664,6 +673,12 @@ export class Engine extends EventEmitter {
   }
 
   async run(): Promise<never> {
+    try {
+      if (await encryptSavedKeys()) this.log("encrypted the saved match bot key in the settings");
+    } catch (e) {
+      this.log(`the saved match bot key is still plain text in the settings: ${(e as Error).message}`);
+    }
+    for (const what of unreadableKeys()) this.log(`the saved ${what} couldn't be decrypted (was it saved on another PC or Windows account?): enter it again in Settings, Match bot`);
     await this.syncHost();
     let nextCheck = 0;
     for (;;) {
@@ -674,7 +689,7 @@ export class Engine extends EventEmitter {
         this.setStatus({ phase: "checking" });
         if (botEnabled(this.cfg)) await this.syncBot();
         try {
-          this.scan();
+          await this.scan();
         } catch (e) {
           this.log(`check failed: ${(e as Error).message}`);
         }

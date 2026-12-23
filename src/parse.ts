@@ -69,36 +69,64 @@ function cacheFile(demoPath: string): string {
 /** A demo still being downloaded may be too small to pass to the parser. */
 const MIN_DEMO_BYTES = 16;
 
-export function readMatch(demoPath: string): Match {
+export async function readMatch(demoPath: string): Promise<Match> {
   if (fs.statSync(demoPath).size < MIN_DEMO_BYTES) throw new Error("This demo is empty or not finished downloading.");
-  return { ...sandboxMatch(demoPath), version: MODEL_VERSION, source: path.basename(demoPath) };
+  return { ...(await sandboxMatch(demoPath)), version: MODEL_VERSION, source: path.basename(demoPath) };
 }
 
-const headerMaps = new Map<string, string>();
+const headerMaps = new Map<string, Promise<string>>();
+
+// Each header is read in its own process: a few at a time, however many demos there are.
+const MAX_HEADERS = 4;
+let reading = 0;
+const waiting: (() => void)[] = [];
+
+async function headerMap(demoPath: string): Promise<string> {
+  if (reading >= MAX_HEADERS) await new Promise<void>((resolve) => waiting.push(resolve));
+  else reading++;
+  try {
+    return await sandboxHeader(demoPath);
+  } catch {
+    return "";
+  } finally {
+    // The place goes straight to the next one waiting.
+    const next = waiting.shift();
+    if (next) next();
+    else reading--;
+  }
+}
 
 /** The demo's map, from its header only (fast); remembered per file version. */
-export function demoMap(demoPath: string, size: number, mtime: number): string {
+export function demoMap(demoPath: string, size: number, mtime: number): Promise<string> {
   const key = `${demoPath}|${size}|${mtime}`;
   let map = headerMaps.get(key);
   if (map === undefined) {
-    try {
-      map = size < MIN_DEMO_BYTES ? "" : sandboxHeader(demoPath);
-    } catch {
-      map = "";
-    }
+    map = size < MIN_DEMO_BYTES ? Promise.resolve("") : headerMap(demoPath);
     headerMaps.set(key, map);
   }
   return map;
 }
 
-export function parseDemo(demoPath: string, log: (s: string) => void = () => {}): Match {
+const parsing = new Map<string, Promise<Match>>();
+
+/** The demo's match, from the cache or parsed now. Asking twice at once parses it once. */
+export function parseDemo(demoPath: string, log: (s: string) => void = () => {}): Promise<Match> {
   const file = cacheFile(demoPath);
+  let match = parsing.get(file);
+  if (!match) {
+    match = cachedMatch(demoPath, file, log).finally(() => parsing.delete(file));
+    parsing.set(file, match);
+  }
+  return match;
+}
+
+async function cachedMatch(demoPath: string, file: string, log: (s: string) => void): Promise<Match> {
   if (fs.existsSync(file)) {
     const m = JSON.parse(fs.readFileSync(file, "utf8")) as Match;
     if (m.version === MODEL_VERSION) return m;
   }
   const t0 = performance.now();
-  const match = readMatch(demoPath);
+  const match = await readMatch(demoPath);
   log(`parsed ${match.source} in ${((performance.now() - t0) / 1000).toFixed(1)}s`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(match));

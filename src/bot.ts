@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { askBot, type BotAnswer, type BotRequest, WrongToken } from "./bot-connection.ts";
 import { botHost, type HostSettings } from "./bot-host.ts";
 import { DATA, type Config } from "./config.ts";
 
@@ -21,6 +22,8 @@ export interface BotMatch {
 
 export interface BotStatus {
   connected: boolean;
+  /** Whether the connection to the bot is encrypted. */
+  encrypted: boolean;
   players: { steamId: string }[];
   matches: BotMatch[];
 }
@@ -56,39 +59,32 @@ function base(url: string): string {
   return url.trim().replace(/\/+$/, "");
 }
 
-interface CallOptions {
-  method?: string;
-  body?: unknown;
-  timeoutMs?: number;
-}
-
-async function call({ url, token }: BotLink, route: string, { method = "GET", body, timeoutMs = 10_000 }: CallOptions = {}): Promise<Response> {
-  let res: Response;
+async function call({ url, token }: BotLink, route: string, req: BotRequest = {}): Promise<BotAnswer> {
+  let answer: BotAnswer | null = null;
   try {
-    res = await fetch(`${base(url)}${route}`, {
-      method,
-      headers: { Authorization: `Bearer ${token.trim()}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    answer = await askBot(base(url), token.trim(), route, req);
   } catch (e) {
-    const cause = (e as { cause?: { code?: string } }).cause?.code;
-    throw new Error(`Can't reach the bot at ${base(url)}${cause ? ` (${cause})` : ""}. Is it running, and is the address right?`);
+    const code = (e as NodeJS.ErrnoException).code ?? (e as { cause?: { code?: string } }).cause?.code;
+    const network = typeof code === "string" || (e as Error).name === "TimeoutError" || e instanceof TypeError;
+    if (network) throw new Error(`Can't reach the bot at ${base(url)}${typeof code === "string" ? ` (${code})` : ""}. Is it running, and is the address right?`);
+    if (!(e instanceof WrongToken)) throw e;
   }
-  if (res.status === 401) {
+  if (!answer || answer.res.status === 401) {
     // A Steam Web API key (32 hex characters) is the usual mix-up.
     const hint = /^[0-9A-F]{32}$/.test(token.trim()) ? " That looks like a Steam Web API key; the bot wants its own BOT_TOKEN." : "";
     throw new Error(`The bot refused the token.${hint}`);
   }
+  const { res } = answer;
   if (!res.ok) {
     const said = ((await res.json().catch(() => null)) as { error?: string } | null)?.error;
     throw new Error(said ?? `The bot answered ${res.status} for ${route}.`);
   }
-  return res;
+  return answer;
 }
 
 export async function botStatus(link: BotLink): Promise<BotStatus> {
-  return (await (await call(link, "/api/status")).json()) as BotStatus;
+  const { res, encrypted } = await call(link, "/api/status");
+  return { ...((await res.json()) as BotStatus), encrypted };
 }
 
 /** The bot routes Settings may use to manage it (logging in, players, backfill, check now). */
@@ -98,7 +94,8 @@ const MANAGE = [/^POST \/api\/check$/, /^POST \/api\/players$/, /^DELETE \/api\/
 export async function manageBot(cfg: Config, method: string, route: string, body: unknown): Promise<unknown> {
   if (!MANAGE.some((re) => re.test(`${method} ${route}`))) throw new Error("Not a bot management request.");
   // A password login waits for Steam, which can take a while.
-  return (await call(botLink(cfg), route, { method, body: body ?? {}, timeoutMs: 60_000 })).json();
+  const { res } = await call(botLink(cfg), route, { method, body: body ?? {}, timeoutMs: 60_000, secret: route.startsWith("/api/login") });
+  return res.json();
 }
 
 /**
@@ -129,7 +126,7 @@ export async function fetchNewBotDemos(cfg: Config, since: number, fetched: Set<
       continue;
     }
     log(`match bot: fetching ${name}`);
-    const res = await call(link, `/api/demos/${m.matchId}`, { timeoutMs: 600_000 });
+    const { res } = await call(link, `/api/demos/${m.matchId}`, { timeoutMs: 600_000 });
     if (!res.body) throw new Error("The bot sent an empty demo.");
     await pipeline(Readable.fromWeb(res.body as never), fs.createWriteStream(file + ".part"));
     fs.renameSync(file + ".part", file);

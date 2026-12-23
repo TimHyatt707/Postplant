@@ -19,6 +19,8 @@ try {
   fs.mkdirSync(runtime);
   fs.copyFileSync(process.execPath, path.join(runtime, "node.exe"));
   stageParser(runtime);
+  // As in the installed app, whose package.json the worker can't read.
+  fs.writeFileSync(path.join(runtime, "package.json"), JSON.stringify({ type: "module" }));
 
   listener.listen(0, "127.0.0.1");
   await once(listener, "listening");
@@ -27,6 +29,7 @@ try {
   fs.writeFileSync(path.join(parser, "worker.mjs"), `
     import { spawn } from "node:child_process";
     import fs from "node:fs";
+    import { createRequire } from "node:module";
     import net from "node:net";
 
     function denied(action) {
@@ -40,6 +43,7 @@ try {
       inputWriteDenied: denied(() => fs.writeSync(0, "changed", 0, "utf8")),
       directoryWriteDenied: denied(() => fs.writeFileSync("unexpected.txt", "changed")),
       addonWriteDenied: denied(() => fs.closeSync(fs.openSync("demoparser2.node", "r+"))),
+      addonLoads: typeof createRequire(import.meta.url)("./demoparser2.node").parseHeader === "function",
       environmentIsolated: process.env.POSTPLANT_SANDBOX_TEST_SECRET === undefined,
     };
 
@@ -85,6 +89,7 @@ try {
     inputWriteDenied: true,
     directoryWriteDenied: true,
     addonWriteDenied: true,
+    addonLoads: true,
     environmentIsolated: true,
     childDenied: true,
     loopbackDenied: true,

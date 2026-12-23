@@ -1,3 +1,4 @@
+import { isSealed, reveal, seal } from "./secrets.ts";
 import { STRETCH_MODES, type Stretch } from "./stretch.ts";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -351,7 +352,7 @@ export function defaultClipsDir(): string {
 
 /** The settings as written in config.json, with defaults filled in (paths not resolved). */
 export function readSettings(file = CONFIG_FILE): Config {
-  const raw = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Config>) : {};
+  const raw = readRaw(file);
   return {
     ...DEFAULTS,
     ...raw,
@@ -364,6 +365,7 @@ export function readSettings(file = CONFIG_FILE): Config {
 
 function readBot(raw: Partial<BotOptions> | undefined): BotOptions {
   const bot = { ...DEFAULTS.bot, ...raw };
+  for (const k of SECRETS) bot[k] = typeof bot[k] === "string" ? reveal(bot[k]) : "";
   // Settings from before Postplant could run the bot: a bot that was set up was one to connect to.
   if (!raw?.mode && (raw?.url || raw?.token)) bot.mode = "remote";
   if (bot.mode !== "hosted" && bot.mode !== "remote") bot.mode = DEFAULTS.bot.mode;
@@ -445,10 +447,55 @@ export function defaultSettings(): Config {
   return structuredClone(DEFAULTS);
 }
 
-export function writeSettings(cfg: Config, file = CONFIG_FILE): void {
+/** Settings encrypted in config.json (see secrets.ts). */
+const SECRETS = ["apiKey", "token"] as const;
+
+// Encrypting takes a moment: one write at a time, so an earlier one can't land on a later one.
+let writes: Promise<unknown> = Promise.resolve();
+function inTurn<T>(job: () => Promise<T>): Promise<T> {
+  const mine = writes.then(job);
+  writes = mine.catch(() => {});
+  return mine;
+}
+
+function readRaw(file: string): Partial<Config> {
+  return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Config>) : {};
+}
+
+function writeRaw(cfg: Partial<Config>, file: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file + ".tmp", JSON.stringify(cfg, null, 2) + "\n");
   fs.renameSync(file + ".tmp", file);
+}
+
+/** Saves the settings, their keys encrypted. Throws, saving nothing, if Windows can't encrypt them. */
+export function writeSettings(cfg: Config, file = CONFIG_FILE): Promise<void> {
+  return inTurn(async () => {
+    const bot = { ...cfg.bot };
+    const before = readRaw(file).bot;
+    for (const k of SECRETS) bot[k] = await seal(bot[k] ?? "", before?.[k]);
+    writeRaw({ ...cfg, bot }, file);
+  });
+}
+
+/** Saved keys this Windows account can't decrypt, by the name Settings has for them. */
+export function unreadableKeys(file = CONFIG_FILE): string[] {
+  const bot = readRaw(file).bot;
+  const names = { apiKey: "API key", token: "bot token" };
+  return SECRETS.filter((k) => bot?.[k] && !reveal(bot[k])).map((k) => names[k]);
+}
+
+/** Encrypts keys saved as plain text by versions before this. Returns true if there were any. */
+export function encryptSavedKeys(file = CONFIG_FILE): Promise<boolean> {
+  return inTurn(async () => {
+    const raw = readRaw(file);
+    const bot = raw.bot;
+    const plain = SECRETS.filter((k) => typeof bot?.[k] === "string" && bot[k] && !isSealed(bot[k]));
+    if (!bot || !plain.length) return false;
+    for (const k of plain) bot[k] = await seal(bot[k]);
+    writeRaw(raw, file);
+    return true;
+  });
 }
 
 export function loadConfig(file = CONFIG_FILE): Config {

@@ -48,7 +48,7 @@ if (!demo || !fs.existsSync(demo)) {
   process.exit(1);
 }
 
-const built = buildPlan(demo, cfg, { max, round: onlyRound }, (s) => console.error(s));
+const built = await buildPlan(demo, cfg, { max, round: onlyRound }, (s) => console.error(s));
 const { match, clips } = built;
 const tr = match.tickRate;
 const linked = match.players.find((p) => p.steamid === cfg.linkedSteamId);

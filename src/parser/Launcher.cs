@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
 internal static class Launcher
@@ -21,7 +22,17 @@ internal static class Launcher
             if (args.Length != 2 || (args[0] != "match" && args[0] != "header"))
                 throw new ArgumentException("Expected a parser mode and a demo path.");
 
-            return Run(args[0], args[1]);
+            // Windows can fail to set up one AppContainer in two processes at once, so launchers take turns
+            // until their worker has started. The parsing itself runs side by side.
+            using (var setup = new Mutex(false, @"Local\Postplant.DemoParser.Setup"))
+            {
+                try { if (!setup.WaitOne(7000)) throw new TimeoutException("Another demo parser is still starting."); }
+                catch (AbandonedMutexException) { } // Its owner ended early; the turn is ours.
+                bool held = true;
+                Action started = () => { if (held) { held = false; setup.ReleaseMutex(); } };
+                try { return Run(args[0], args[1], started); }
+                finally { started(); }
+            }
         }
         catch (Exception error)
         {
@@ -30,7 +41,7 @@ internal static class Launcher
         }
     }
 
-    private static int Run(string mode, string demoPath)
+    private static int Run(string mode, string demoPath, Action started)
     {
         string dir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
         string node = Path.Combine(Path.GetDirectoryName(dir), "node.exe");
@@ -48,6 +59,7 @@ internal static class Launcher
             GrantDirectoryRead(dir, identity);
             GrantRead(node, identity, FileSystemRights.ReadAndExecute);
             GrantRead(worker, identity, FileSystemRights.Read);
+            GrantRead(Path.Combine(dir, "package.json"), identity, FileSystemRights.Read);
             GrantRead(addon, identity, FileSystemRights.ReadAndExecute);
 
             // Only Windows opens the original demo. The worker gets its read-only handle as stdin.
@@ -104,6 +116,7 @@ internal static class Launcher
                 }
                 finally { Marshal.FreeHGlobal(environment); }
 
+                started();
                 using (var process = new SafeFileHandle(child.Process, true))
                 using (var thread = new SafeFileHandle(child.Thread, true))
                 {

@@ -276,6 +276,7 @@ input.mono { font-family: Consolas, monospace; font-size: 13px; max-width: none;
 .tl-axis { position: relative; height: 18px; margin-top: 2px; }
 .tl-axis span { position: absolute; transform: translateX(-50%); font-size: 11px; color: var(--faint); white-space: nowrap; }
 .tl-edit { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 8px 12px; margin-bottom: 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line-strong); }
+.tl-combine { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .tl-edit .grow { flex: 1; }
 .tl-edit .part { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); }
 .tl-edit input[type=number] { width: 72px; }

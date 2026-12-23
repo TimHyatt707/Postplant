@@ -1012,6 +1012,52 @@ async function openPicker(file, replayMoment) {
     render();
   };
 
+  /** One clip out of several by the same player in a round: every part, joined where they touch. */
+  const combine = (r, clips) => {
+    const parts = [];
+    for (const p of clips.flatMap((c) => c.parts).sort((a, b) => a.startTick - b.startTick)) {
+      const last = parts.at(-1);
+      if (last && p.startTick <= last.endTick) last.endTick = Math.max(last.endTick, p.endTick);
+      else parts.push({ ...p });
+    }
+    if (parts.length > 8 || lengthOf({ parts }) > 180) {
+      replayNote = "Those clips are too long together: a clip can have up to 8 parts and 3 minutes.";
+      return render();
+    }
+    replayNote = "";
+    const { steamid, player, linked } = clips[0];
+    const kills = r.kills.filter((k) => k.attacker === steamid && k.victim !== steamid && r.teams[k.victim] !== r.teams[steamid] && parts.some((p) => k.tick >= p.startTick && k.tick <= p.endTick)).length;
+    const tags = new Set(clips.flatMap((c) => c.tags).filter((t) => !/^(\dk|ace|kill)$/.test(t) && (t !== "all headshots" || clips.every((c) => c.tags.includes(t)))));
+    const id = `custom-${nextCustom++}`;
+    const kinds = [...new Set(clips.flatMap((c) => c.kinds))];
+    items.set(id, { id, steamid, player, linked, round: r.number, kinds, tags: [...(kills > 1 ? [kills >= 5 ? "ace" : `${kills}k`] : []), ...tags].slice(0, 8), parts, custom: true, edited: true, from: clips });
+    for (const c of clips) items.delete(c.id), picked.delete(c.id);
+    picked.add(id);
+    selected = id;
+    render();
+  };
+
+  const separate = (it) => {
+    items.delete(it.id);
+    picked.delete(it.id);
+    for (const c of it.from) items.set(c.id, c), picked.add(c.id);
+    selected = null;
+    render();
+  };
+
+  /** Combine buttons for the round on screen, one for each player with several clips in it. */
+  const combineRow = (r) => {
+    const by = new Map();
+    for (const it of items.values()) if (it.round === r.number && mine(it)) by.set(it.steamid, [...(by.get(it.steamid) ?? []), it]);
+    const buttons = [...by.values()].map((all) => {
+      const ticked = all.filter((it) => picked.has(it.id));
+      if (all.length < 2 || (who === "all" && ticked.length < 2)) return null;
+      return h("button", { disabled: ticked.length < 2, title: ticked.length < 2 ? "Tick two or more clips from this round first" : "Record them as one clip", onclick: () => combine(r, ticked) },
+        ticked.length < 2 ? "Combine clips" : `Combine ${ticked.length} clips${who === "all" ? ` of ${all[0].player}` : ""}`);
+    }).filter(Boolean);
+    return buttons.length ? h("div", { class: "tl-combine" }, buttons) : null;
+  };
+
   const killText = (r, k) => `${clock(r, k.tick)}  ${k.attacker ? nameOf.get(k.attacker) ?? "?" : "World"} killed ${nameOf.get(k.victim) ?? "?"} (${tagLabel(k.weapon)}${k.headshot ? ", headshot" : ""})`;
 
   const roundStrip = () =>
@@ -1086,7 +1132,7 @@ async function openPicker(file, replayMoment) {
             title: `${it.player}: ${it.title ?? it.tags.join(", ")}\n${clock(r, p.startTick)} – ${clock(r, p.endTick)}\nDrag to move, drag the edges to trim`,
           },
           h("span", { class: "hd l" }),
-          h("span", { class: "lbl" }, it.custom ? "Custom" : KIND_LABEL[it.kinds[0]] ?? ""),
+          h("span", { class: "lbl" }, it.from ? "Combined" : it.custom ? "Custom" : KIND_LABEL[it.kinds[0]] ?? ""),
           h("span", { class: "hd r" }),
         );
         box.addEventListener("pointerdown", (ev) => {
@@ -1205,7 +1251,8 @@ async function openPicker(file, replayMoment) {
             "Reset times",
           )
         : null,
-      it.custom ? h("button", { class: "danger", onclick: () => (items.delete(it.id), picked.delete(it.id), (selected = null), render()) }, "Remove") : null,
+      it.from ? h("button", { onclick: () => separate(it) }, "Separate again") : null,
+      it.custom && !it.from ? h("button", { class: "danger", onclick: () => (items.delete(it.id), picked.delete(it.id), (selected = null), render()) }, "Remove") : null,
     );
   };
 
@@ -1266,7 +1313,7 @@ async function openPicker(file, replayMoment) {
           jobOpen ? jobPanel() : null,
           replayNote ? h("p", { role: "status", class: "bad" }, replayNote) : null,
           !linkedIn ? h("p", { class: "sub" }, "Your account isn't in this match, so every player is shown.") : null,
-          plan.rounds.length ? [roundStrip(), roundView(r), editor()] : null,
+          plan.rounds.length ? [roundStrip(), roundView(r), combineRow(r), editor()] : null,
           list.length
             ? h(
                 "div",
@@ -1319,7 +1366,7 @@ async function openPicker(file, replayMoment) {
                 const clipIds = chosen.filter((i) => !i.custom && !i.edited).map((i) => i.id);
                 const edits = chosen
                   .filter((i) => i.custom || i.edited)
-                  .map((i) => ({ base: i.custom ? undefined : i.id, steamid: i.steamid, round: i.round, parts: i.parts, tags: i.custom ? i.tags : undefined }));
+                  .map((i) => ({ base: i.custom ? undefined : i.id, steamid: i.steamid, round: i.round, parts: i.parts, tags: i.custom ? i.tags : undefined, kinds: i.from ? i.kinds : undefined }));
                 e.target.disabled = true;
                 try {
                   const changes = jobChanges();
@@ -2021,6 +2068,17 @@ function botPanel() {
     out.push(h("div", { class: "row" }, h("span", { class: problem ? "bad" : "note" }, problem ?? (hasKey ? "Starting the bot…" : "Steps 2 and 3 unlock once the API key above is filled in. You can type them in already."))));
   }
 
+  if (live && !hosted) {
+    out.push(
+      botRow(
+        "Connection",
+        live.encrypted
+          ? h("span", { class: "ok" }, "Encrypted")
+          : h("span", { class: "note" }, "Not encrypted: this bot is an older version. Update it to encrypt the connection; until then, Postplant won't send it a Steam login over the network."),
+      ),
+    );
+  }
+
   const login = bot.login ?? { step: "idle" };
   out.push(step(2, "Log in the bot's Steam account"));
   out.push(botNote("The bot stays logged in to Steam as this account to ask for your demos. Use a spare account, not the one you play on: the bot can't work while a game is running on it. A new free account is fine."));
@@ -2165,11 +2223,11 @@ function botSection() {
             ? [
                 h("h4", {}, "1. Get a Steam Web API key"),
                 botNote("The bot uses it to look up new matches. Your main account's key is fine: it only reads. The account needs at least $5 spent on Steam and the Steam Guard Mobile Authenticator turned on (in the Steam mobile app). Steam also asks for a domain name: type anything, such as localhost."),
-                botRow("API key", text("bot.apiKey", { type: "password", placeholder: "32 letters and numbers", class: "wide" }), ...steamPage(STEAM_PAGES.apiKey)),
+                botRow("API key", text("bot.apiKey", { type: "password", onfocus: (e) => e.target.select(), placeholder: "32 letters and numbers", class: "wide" }), ...steamPage(STEAM_PAGES.apiKey)),
               ]
             : [
                 h("div", { class: "row" }, h("label", { class: "l" }, "Address"), text("bot.url", { placeholder: "http://192.168.1.20:8730", class: "wide" })),
-                h("div", { class: "row" }, h("label", { class: "l" }, "Bot token"), text("bot.token", { type: "password", placeholder: "BOT_TOKEN from the bot's .env", class: "wide" })),
+                h("div", { class: "row" }, h("label", { class: "l" }, "Bot token"), text("bot.token", { type: "password", onfocus: (e) => e.target.select(), placeholder: "BOT_TOKEN from the bot's .env", class: "wide" })),
                 h("div", { class: "row" }, h("span", { class: "note" }, "The install script prints both (48-character token). Not a Steam Web API key.")),
                 h(
                   "div",
@@ -2189,7 +2247,7 @@ function botSection() {
                   ),
                   botTest && !botTest.pending
                     ? botTest.ok
-                      ? h("span", { class: "ok" }, `Connected: following ${plural(botTest.players, "player")}, ${plural(botTest.demos, "demo")} downloaded${botTest.connected ? "" : " (the bot isn't logged in to Steam right now)"}`)
+                      ? h("span", { class: "ok" }, `Connected${botTest.encrypted ? " and encrypted" : ", not encrypted (update the bot)"}: following ${plural(botTest.players, "player")}, ${plural(botTest.demos, "demo")} downloaded${botTest.connected ? "" : " (the bot isn't logged in to Steam right now)"}`)
                       : h("span", { class: "bad" }, botTest.error)
                     : live && !live.ok
                       ? h("span", { class: "bad" }, `Last check: ${live.error}`)
@@ -2257,7 +2315,7 @@ function renderSettings() {
   queueMicrotask(watchBot);
   fill(view, 
     h("h2", {}, "Settings"),
-    h("p", { class: "sub" }, "Saved to config.json in the app's settings folder."),
+    h("p", { class: "sub" }, "Saved to config.json in the app's settings folder. The bot's key and token are encrypted there for your Windows account."),
     h(
       "div",
       { class: "settings" },
@@ -2324,7 +2382,7 @@ function renderSettings() {
           ? h("div", { class: "row sub" }, h("span", { class: "note" }, `Rounds with ${draft.include.minMultiKill}+ kills are clipped whole. Turn off "over a round" to leave out kills spread through the round.`))
           : null,
         h("div", { class: "row" }, check("include.clutches", "Clutches"), h("span", { class: "note" }, "won 1 vs at least"), num("include.minClutch", 1, 5)),
-        h("div", { class: "row" }, check("include.specialKills", "Special kills"), h("span", { class: "note" }, "wallbang, through smoke, noscope, while blind, knife, zeus")),
+        h("div", { class: "row" }, check("include.specialKills", "Special kills"), h("span", { class: "note" }, "wallbang, through smoke, noscope, while blind, knife, zeus; several in a round are one clip")),
         h("div", { class: "row" }, check("include.allKills", "Every kill"), h("span", { class: "note" }, "each kill as its own clip")),
         h("div", { class: "row" }, check("include.lowlights", "Lowlights"), h("span", { class: "note" }, "team kills, falls, bomb deaths, dying blind, knifed, tased")),
       ),
