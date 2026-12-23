@@ -2212,11 +2212,11 @@ function botSection() {
             ? [
                 h("h4", {}, "1. Get a Steam Web API key"),
                 botNote("The bot uses it to look up new matches. Your main account's key is fine: it only reads. The account needs at least $5 spent on Steam and the Steam Guard Mobile Authenticator turned on (in the Steam mobile app). Steam also asks for a domain name: type anything, such as localhost."),
-                botRow("API key", text("bot.apiKey", { type: "password", placeholder: "32 letters and numbers", class: "wide" }), ...steamPage(STEAM_PAGES.apiKey)),
+                botRow("API key", text("bot.apiKey", { type: "password", onfocus: (e) => e.target.select(), placeholder: "32 letters and numbers", class: "wide" }), ...steamPage(STEAM_PAGES.apiKey)),
               ]
             : [
                 h("div", { class: "row" }, h("label", { class: "l" }, "Address"), text("bot.url", { placeholder: "http://192.168.1.20:8730", class: "wide" })),
-                h("div", { class: "row" }, h("label", { class: "l" }, "Bot token"), text("bot.token", { type: "password", placeholder: "BOT_TOKEN from the bot's .env", class: "wide" })),
+                h("div", { class: "row" }, h("label", { class: "l" }, "Bot token"), text("bot.token", { type: "password", onfocus: (e) => e.target.select(), placeholder: "BOT_TOKEN from the bot's .env", class: "wide" })),
                 h("div", { class: "row" }, h("span", { class: "note" }, "The install script prints both (48-character token). Not a Steam Web API key.")),
                 h(
                   "div",
@@ -2304,7 +2304,7 @@ function renderSettings() {
   queueMicrotask(watchBot);
   fill(view, 
     h("h2", {}, "Settings"),
-    h("p", { class: "sub" }, "Saved to config.json in the app's settings folder."),
+    h("p", { class: "sub" }, "Saved to config.json in the app's settings folder. The bot's key and token are encrypted there for your Windows account."),
     h(
       "div",
       { class: "settings" },

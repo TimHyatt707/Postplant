@@ -13,6 +13,7 @@ import { botHost } from "./bot-host.ts";
 import { ENCODER_LABELS, customArgsProblem, estimateSize, workingEncoders } from "./encode.ts";
 import { encodeInfo, ffmpegPath, gameResolution } from "./record.ts";
 import { monitorSize } from "./stretch.ts";
+import { mask, unmask } from "./secrets.ts";
 
 const PORT = Number(process.env.DEMOCLIP_PORT ?? 8741);
 const MAX_JSON_BYTES = 1024 * 1024;
@@ -227,14 +228,19 @@ const server = http.createServer(async (req, res) => {
     if (route === "GET /api/status") return send(res, 200, { product: "Postplant", ...engine.status });
     if (route === "GET /api/settings") {
       const cfg = engine.cfg;
-      return send(res, 200, { settings: readSettings(), defaults: defaultSettings(), effective: { linkedSteamId: cfg.linkedSteamId, folders: cfg.watch.folders, outDir: cfg.record.outDir, gameSize: gameResolution(cfg.linkedSteamId), monitor: await monitorSize() }, checks: checks(cfg) });
+      // The page never gets the keys themselves, and neither does any other program that asks.
+      const settings = readSettings();
+      settings.bot = { ...settings.bot, apiKey: mask(settings.bot.apiKey), token: mask(settings.bot.token) };
+      return send(res, 200, { settings, defaults: defaultSettings(), effective: { linkedSteamId: cfg.linkedSteamId, folders: cfg.watch.folders, outDir: cfg.record.outDir, gameSize: gameResolution(cfg.linkedSteamId), monitor: await monitorSize() }, checks: checks(cfg) });
     }
     if (route === "PUT /api/settings") {
       const next = await body<Config>(req);
       const problem = next.record?.customArgs?.trim() ? customArgsProblem(next.record.customArgs) : null;
       if (problem) return send(res, 400, { error: `Custom ffmpeg options: ${problem}` });
       if (next.record?.launchOptions?.includes('"')) return send(res, 400, { error: "Extra launch options can't contain double quotes." });
-      writeSettings(next);
+      const saved = readSettings().bot;
+      next.bot = { ...saved, ...next.bot, apiKey: unmask(next.bot?.apiKey, saved.apiKey), token: unmask(next.bot?.token, saved.token) };
+      await writeSettings(next);
       engine.reloadConfig();
       return send(res, 200, { ok: true });
     }
@@ -363,7 +369,7 @@ const server = http.createServer(async (req, res) => {
       const { url: botUrl, token } = await body<{ url: string; token: string }>(req);
       if (!/^https?:\/\/[^\s]+$/i.test(botUrl?.trim() ?? "")) return send(res, 200, { ok: false, error: "The address should look like http://192.168.1.20:8730." });
       try {
-        const st = await botStatus({ url: botUrl, token: token ?? "" });
+        const st = await botStatus({ url: botUrl, token: unmask(token, engine.cfg.bot.token) });
         return send(res, 200, {
           ok: true,
           connected: st.connected,

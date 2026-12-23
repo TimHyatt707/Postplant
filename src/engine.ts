@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { EventEmitter } from "node:events";
-import { DATA, loadConfig, resolveHlaeDir, withJobRecord, type Config, type JobRecordOptions } from "./config.ts";
+import { DATA, encryptSavedKeys, loadConfig, unreadableKeys, resolveHlaeDir, withJobRecord, type Config, type JobRecordOptions } from "./config.ts";
 import { hasFfmpeg, installFfmpeg, installHlae, installedVersion, latestHlae, newer, type Release } from "./hlae.ts";
 import { buildPlan, type BuiltPlan } from "./plan.ts";
 import { demoMap, demoPlayedAt } from "./parse.ts";
@@ -673,6 +673,12 @@ export class Engine extends EventEmitter {
   }
 
   async run(): Promise<never> {
+    try {
+      if (await encryptSavedKeys()) this.log("encrypted the saved match bot key in the settings");
+    } catch (e) {
+      this.log(`the saved match bot key is still plain text in the settings: ${(e as Error).message}`);
+    }
+    for (const what of unreadableKeys()) this.log(`the saved ${what} couldn't be decrypted (was it saved on another PC or Windows account?): enter it again in Settings, Match bot`);
     await this.syncHost();
     let nextCheck = 0;
     for (;;) {
