@@ -155,6 +155,8 @@ function mergeMoments(moments: Moment[]): Moment[][] {
   }
   const groups: Moment[][] = [...bigGroups];
   const spans = bigGroups.map((g) => ({ first: g[0]!, ...span(g) }));
+  // The round's other special kills share one clip, however far apart (buildParts cuts out the wait).
+  const specials: Moment[] = [];
   for (const m of moments) {
     if (big.includes(m)) continue;
     const inside = m.kind === "lowlight" ? undefined : spans.find(({ lo, hi }) => m.ticks.every((t) => t >= lo && t <= hi));
@@ -164,7 +166,10 @@ function mergeMoments(moments: Moment[]): Moment[][] {
     }
     // A kill already in a special-kill clip needs no clip of its own.
     if (m.kind === "kill" && moments.some((o) => o.kind === "special" && o.ticks[0] === m.ticks[0])) continue;
-    groups.push([m]);
+    if (m.kind === "special") {
+      if (!specials.length) groups.push(specials);
+      specials.push(m);
+    } else groups.push([m]);
   }
   return groups;
 }
@@ -222,7 +227,9 @@ export function findClips(match: Match, cfg: Config): Clip[] {
     for (const pl of subjects) {
       for (const group of mergeMoments(momentsFor(r, pl.steamid, cfg, match.tickRate))) {
         const kinds = [...new Set(group.map((m) => m.kind))];
-        const tags = [...new Set(group.flatMap((m) => m.tags))];
+        // Several special kills in one clip: say how many, and don't take it for a clip of just the first.
+        const together = group.length > 1 && kinds.length === 1 && kinds[0] === "special" ? group.length : 0;
+        const tags = [...new Set([...(together ? [`${together}k`] : []), ...group.flatMap((m) => m.tags)])];
         const ticks = group.flatMap((m) => m.ticks).sort((a, b) => a - b);
         const win = roundWinningKill(r, match.tickRate);
         const roundWin = !!win && win.attacker === pl.steamid && ticks.includes(win.tick);
@@ -232,7 +239,7 @@ export function findClips(match: Match, cfg: Config): Clip[] {
           last.endTick = Math.max(last.endTick, Math.min(r.lastTick, r.endTick + PLAY_OUT_SEC * match.tickRate));
         }
         clips.push({
-          id: `r${r.number}-${pl.steamid}-${kinds.join("+")}-${ticks[0]}`,
+          id: `r${r.number}-${pl.steamid}-${kinds.join("+")}-${ticks[0]}${together ? `x${together}` : ""}`,
           steamid: pl.steamid,
           player: pl.name,
           spec: (r.slots[pl.steamid] ?? -1) + 1,
@@ -261,8 +268,11 @@ export interface ClipEdit {
   parts: ClipPart[];
   /** Short tags for the title of a new clip ("kill", "death", the weapon). */
   tags?: string[];
+  /** Clips combined into one: the kinds they had. */
+  kinds?: HighlightKind[];
 }
 
+const KINDS: HighlightKind[] = ["multikill", "clutch", "special", "kill", "lowlight", "custom"];
 const MAX_EDIT_SECONDS = 180;
 const MAX_EDIT_PARTS = 8;
 
@@ -290,15 +300,16 @@ export function editedClip(match: Match, cfg: Config, e: ClipEdit, base?: Clip):
   if (total > MAX_EDIT_SECONDS) throw new Error(`A clip can be at most ${MAX_EDIT_SECONDS / 60} minutes long.`);
   const zero = r.freezeEndTick > 0 ? r.freezeEndTick : r.startTick;
   const span = `${clock(parts[0]!.startTick - zero, match.tickRate)}–${clock(parts.at(-1)!.endTick - zero, match.tickRate)}`;
-  const tags = base ? base.tags : (e.tags ?? []).map(String).filter((t) => /^[\w .+-]{1,24}$/.test(t)).slice(0, 4);
+  const tags = base ? base.tags : (e.tags ?? []).map(String).filter((t) => /^[\w .+-]{1,24}$/.test(t)).slice(0, 8);
+  const combined = base || !Array.isArray(e.kinds) ? [] : KINDS.filter((k) => e.kinds!.includes(k));
   return {
-    id: `${base?.id ?? `r${r.number}-${pl.steamid}-custom`}-t${parts[0]!.startTick}-${parts.at(-1)!.endTick}`,
+    id: `${base?.id ?? `r${r.number}-${pl.steamid}-${combined.length ? "combined" : "custom"}`}-t${parts[0]!.startTick}-${parts.at(-1)!.endTick}`,
     steamid: pl.steamid,
     player: pl.name,
     spec: (r.slots[pl.steamid] ?? -1) + 1,
     linked: pl.steamid === cfg.linkedSteamId,
     round: r.number,
-    kinds: base ? base.kinds : ["custom"],
+    kinds: base ? base.kinds : combined.length ? combined : ["custom"],
     tags,
     // The times keep a trimmed clip from replacing the automatic one of the same name.
     title: base ? `${base.title} (${span})` : `R${r.number} ${pl.name} ${tags.length ? tags.join(", ") + " " : ""}(${span})`,

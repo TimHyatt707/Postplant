@@ -157,9 +157,12 @@ Per round, for the linked account (every player with **Clip other players** / `-
 | Multi-kill over a round | `minMultiKill`+ kills in a round, however far apart (default 3) |
 | Quick multi-kill | `minQuickKill`+ kills (default 3), each within `quickKillSec` seconds (default 6) of the last (off by default) |
 | Clutch | last alive against `minClutch`+ enemies (default 2), round won |
-| Special | wallbang, through smoke, noscope, while blind, knife, zeus |
+| Special | wallbang, through smoke, noscope, while blind, knife, zeus; a player's special kills in a round share one clip |
 | Kill | every kill (off by default) |
 | Lowlight | team kill, suicide or fall, bomb, died blind, knifed, tased (off by default) |
+
+To join other clips of the same player in a round, tick them in the highlights and click **Combine**
+under the timeline; **Separate again** undoes it.
 
 For fast kills only, turn on **Quick multi-kills** and turn off **Multi-kills over a round**. With both
 on, a round that has enough kills overall is one clip; quick ones are found in the other rounds.

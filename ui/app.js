@@ -1012,6 +1012,52 @@ async function openPicker(file, replayMoment) {
     render();
   };
 
+  /** One clip out of several by the same player in a round: every part, joined where they touch. */
+  const combine = (r, clips) => {
+    const parts = [];
+    for (const p of clips.flatMap((c) => c.parts).sort((a, b) => a.startTick - b.startTick)) {
+      const last = parts.at(-1);
+      if (last && p.startTick <= last.endTick) last.endTick = Math.max(last.endTick, p.endTick);
+      else parts.push({ ...p });
+    }
+    if (parts.length > 8 || lengthOf({ parts }) > 180) {
+      replayNote = "Those clips are too long together: a clip can have up to 8 parts and 3 minutes.";
+      return render();
+    }
+    replayNote = "";
+    const { steamid, player, linked } = clips[0];
+    const kills = r.kills.filter((k) => k.attacker === steamid && k.victim !== steamid && r.teams[k.victim] !== r.teams[steamid] && parts.some((p) => k.tick >= p.startTick && k.tick <= p.endTick)).length;
+    const tags = new Set(clips.flatMap((c) => c.tags).filter((t) => !/^(\dk|ace|kill)$/.test(t) && (t !== "all headshots" || clips.every((c) => c.tags.includes(t)))));
+    const id = `custom-${nextCustom++}`;
+    const kinds = [...new Set(clips.flatMap((c) => c.kinds))];
+    items.set(id, { id, steamid, player, linked, round: r.number, kinds, tags: [...(kills > 1 ? [kills >= 5 ? "ace" : `${kills}k`] : []), ...tags].slice(0, 8), parts, custom: true, edited: true, from: clips });
+    for (const c of clips) items.delete(c.id), picked.delete(c.id);
+    picked.add(id);
+    selected = id;
+    render();
+  };
+
+  const separate = (it) => {
+    items.delete(it.id);
+    picked.delete(it.id);
+    for (const c of it.from) items.set(c.id, c), picked.add(c.id);
+    selected = null;
+    render();
+  };
+
+  /** Combine buttons for the round on screen, one for each player with several clips in it. */
+  const combineRow = (r) => {
+    const by = new Map();
+    for (const it of items.values()) if (it.round === r.number && mine(it)) by.set(it.steamid, [...(by.get(it.steamid) ?? []), it]);
+    const buttons = [...by.values()].map((all) => {
+      const ticked = all.filter((it) => picked.has(it.id));
+      if (all.length < 2 || (who === "all" && ticked.length < 2)) return null;
+      return h("button", { disabled: ticked.length < 2, title: ticked.length < 2 ? "Tick two or more clips from this round first" : "Record them as one clip", onclick: () => combine(r, ticked) },
+        ticked.length < 2 ? "Combine clips" : `Combine ${ticked.length} clips${who === "all" ? ` of ${all[0].player}` : ""}`);
+    }).filter(Boolean);
+    return buttons.length ? h("div", { class: "tl-combine" }, buttons) : null;
+  };
+
   const killText = (r, k) => `${clock(r, k.tick)}  ${k.attacker ? nameOf.get(k.attacker) ?? "?" : "World"} killed ${nameOf.get(k.victim) ?? "?"} (${tagLabel(k.weapon)}${k.headshot ? ", headshot" : ""})`;
 
   const roundStrip = () =>
@@ -1086,7 +1132,7 @@ async function openPicker(file, replayMoment) {
             title: `${it.player}: ${it.title ?? it.tags.join(", ")}\n${clock(r, p.startTick)} – ${clock(r, p.endTick)}\nDrag to move, drag the edges to trim`,
           },
           h("span", { class: "hd l" }),
-          h("span", { class: "lbl" }, it.custom ? "Custom" : KIND_LABEL[it.kinds[0]] ?? ""),
+          h("span", { class: "lbl" }, it.from ? "Combined" : it.custom ? "Custom" : KIND_LABEL[it.kinds[0]] ?? ""),
           h("span", { class: "hd r" }),
         );
         box.addEventListener("pointerdown", (ev) => {
@@ -1205,7 +1251,8 @@ async function openPicker(file, replayMoment) {
             "Reset times",
           )
         : null,
-      it.custom ? h("button", { class: "danger", onclick: () => (items.delete(it.id), picked.delete(it.id), (selected = null), render()) }, "Remove") : null,
+      it.from ? h("button", { onclick: () => separate(it) }, "Separate again") : null,
+      it.custom && !it.from ? h("button", { class: "danger", onclick: () => (items.delete(it.id), picked.delete(it.id), (selected = null), render()) }, "Remove") : null,
     );
   };
 
@@ -1266,7 +1313,7 @@ async function openPicker(file, replayMoment) {
           jobOpen ? jobPanel() : null,
           replayNote ? h("p", { role: "status", class: "bad" }, replayNote) : null,
           !linkedIn ? h("p", { class: "sub" }, "Your account isn't in this match, so every player is shown.") : null,
-          plan.rounds.length ? [roundStrip(), roundView(r), editor()] : null,
+          plan.rounds.length ? [roundStrip(), roundView(r), combineRow(r), editor()] : null,
           list.length
             ? h(
                 "div",
@@ -1319,7 +1366,7 @@ async function openPicker(file, replayMoment) {
                 const clipIds = chosen.filter((i) => !i.custom && !i.edited).map((i) => i.id);
                 const edits = chosen
                   .filter((i) => i.custom || i.edited)
-                  .map((i) => ({ base: i.custom ? undefined : i.id, steamid: i.steamid, round: i.round, parts: i.parts, tags: i.custom ? i.tags : undefined }));
+                  .map((i) => ({ base: i.custom ? undefined : i.id, steamid: i.steamid, round: i.round, parts: i.parts, tags: i.custom ? i.tags : undefined, kinds: i.from ? i.kinds : undefined }));
                 e.target.disabled = true;
                 try {
                   const changes = jobChanges();
@@ -2324,7 +2371,7 @@ function renderSettings() {
           ? h("div", { class: "row sub" }, h("span", { class: "note" }, `Rounds with ${draft.include.minMultiKill}+ kills are clipped whole. Turn off "over a round" to leave out kills spread through the round.`))
           : null,
         h("div", { class: "row" }, check("include.clutches", "Clutches"), h("span", { class: "note" }, "won 1 vs at least"), num("include.minClutch", 1, 5)),
-        h("div", { class: "row" }, check("include.specialKills", "Special kills"), h("span", { class: "note" }, "wallbang, through smoke, noscope, while blind, knife, zeus")),
+        h("div", { class: "row" }, check("include.specialKills", "Special kills"), h("span", { class: "note" }, "wallbang, through smoke, noscope, while blind, knife, zeus; several in a round are one clip")),
         h("div", { class: "row" }, check("include.allKills", "Every kill"), h("span", { class: "note" }, "each kill as its own clip")),
         h("div", { class: "row" }, check("include.lowlights", "Lowlights"), h("span", { class: "note" }, "team kills, falls, bomb deaths, dying blind, knifed, tased")),
       ),
