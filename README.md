@@ -128,7 +128,9 @@ competitive demos as soon as Valve has them, using a Steam bot account. In **Set
 - **Separate**: one running all the time in Docker on a server or PC (see the bot's
   [install guide](https://github.com/noman1000/cs2-match-bot/blob/main/INSTALL-DOCKER.md)). Enter
   its address and `BOT_TOKEN` and click **Test**; logging in and players are managed the same way.
-  **Fetch** (newest 5, 10, 25 or all) downloads older matches it has.
+  **Fetch** (newest 5, 10, 25 or all) downloads older matches it has. The connection is encrypted with
+  a key made from the token; a bot from before that works too, but Postplant won't send it a Steam
+  login over the network until it's updated.
 
 The API key and `BOT_TOKEN` are encrypted in `config.json` by Windows for your account, and so is the
 built-in bot's Steam login. On another PC or Windows account (the portable app on a USB stick, say)
@@ -253,6 +255,7 @@ in the game end up.
 | `src/bot.ts` | Talking to the match bot: status, management, fetching demos. |
 | `src/app-window.ts` | Brings the app's window up, and opens links in the default browser. |
 | `src/open-cs2.ts` | "Open in CS2": plays a demo in the game and closes it afterwards. |
+| `src/bot-connection.ts` | The encrypted connection to the bot. |
 | `src/bot-host.ts` | Running the match bot inside Postplant. |
 | `src/server.ts`, `ui/` | The local service on 127.0.0.1:8741 and the main interface. |
 | `replay/` | The React and PixiJS replay interface, parser worker, radar assets, and replay format. Vite builds it into `ui/replay/` for the local service and Windows bundle. |

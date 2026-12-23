@@ -2068,6 +2068,17 @@ function botPanel() {
     out.push(h("div", { class: "row" }, h("span", { class: problem ? "bad" : "note" }, problem ?? (hasKey ? "Starting the bot…" : "Steps 2 and 3 unlock once the API key above is filled in. You can type them in already."))));
   }
 
+  if (live && !hosted) {
+    out.push(
+      botRow(
+        "Connection",
+        live.encrypted
+          ? h("span", { class: "ok" }, "Encrypted")
+          : h("span", { class: "note" }, "Not encrypted: this bot is an older version. Update it to encrypt the connection; until then, Postplant won't send it a Steam login over the network."),
+      ),
+    );
+  }
+
   const login = bot.login ?? { step: "idle" };
   out.push(step(2, "Log in the bot's Steam account"));
   out.push(botNote("The bot stays logged in to Steam as this account to ask for your demos. Use a spare account, not the one you play on: the bot can't work while a game is running on it. A new free account is fine."));
@@ -2236,7 +2247,7 @@ function botSection() {
                   ),
                   botTest && !botTest.pending
                     ? botTest.ok
-                      ? h("span", { class: "ok" }, `Connected: following ${plural(botTest.players, "player")}, ${plural(botTest.demos, "demo")} downloaded${botTest.connected ? "" : " (the bot isn't logged in to Steam right now)"}`)
+                      ? h("span", { class: "ok" }, `Connected${botTest.encrypted ? " and encrypted" : ", not encrypted (update the bot)"}: following ${plural(botTest.players, "player")}, ${plural(botTest.demos, "demo")} downloaded${botTest.connected ? "" : " (the bot isn't logged in to Steam right now)"}`)
                       : h("span", { class: "bad" }, botTest.error)
                     : live && !live.ok
                       ? h("span", { class: "bad" }, `Last check: ${live.error}`)

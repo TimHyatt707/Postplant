@@ -373,6 +373,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, {
           ok: true,
           connected: st.connected,
+          encrypted: st.encrypted,
           players: st.players.length,
           demos: st.matches.filter((m) => m.status === "downloaded").length,
         });
