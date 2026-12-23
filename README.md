@@ -130,8 +130,9 @@ competitive demos as soon as Valve has them, using a Steam bot account. In **Set
   its address and `BOT_TOKEN` and click **Test**; logging in and players are managed the same way.
   **Fetch** (newest 5, 10, 25 or all) downloads older matches it has.
 
-The API key and `BOT_TOKEN` are encrypted in `config.json` by Windows for your account. On another PC
-or Windows account (the portable app on a USB stick, say) they have to be entered again.
+The API key and `BOT_TOKEN` are encrypted in `config.json` by Windows for your account, and so is the
+built-in bot's Steam login. On another PC or Windows account (the portable app on a USB stick, say)
+the keys have to be entered and the bot logged in again.
 
 Demos land in `bot-demos` next to the settings. While Watch is on, matches played after it was
 turned on are clipped like any other demo; older ones show up under **Demos** to clip by hand. Tick

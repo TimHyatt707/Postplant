@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { BotHost } from "./bot-host.ts";
+import { reveal } from "./secrets.ts";
 
 // A stand-in bot: answers /api/status with the settings it was started with, quits when stdin closes.
 const FAKE_BOT = `
@@ -11,7 +12,7 @@ const env = process.env;
 http.createServer((req, res) => {
   const ok = req.headers.authorization === "Bearer " + env.BOT_TOKEN;
   res.writeHead(ok ? 200 : 401, { "content-type": "application/json" });
-  res.end(JSON.stringify({ demos: env.DEMOS_DIR, others: env.OTHER_DEMO_DIRS, poll: env.POLL_MINUTES, host: env.LISTEN_HOST, key: env.STEAM_API_KEY }));
+  res.end(JSON.stringify({ demos: env.DEMOS_DIR, others: env.OTHER_DEMO_DIRS, poll: env.POLL_MINUTES, host: env.LISTEN_HOST, key: env.STEAM_API_KEY, loginKey: env.LOGIN_KEY }));
 }).listen(Number(env.STATUS_PORT), env.LISTEN_HOST, () => console.log("API on port " + env.STATUS_PORT));
 process.stdin.on("end", () => process.exit(0));
 process.stdin.resume();
@@ -51,7 +52,11 @@ test("runs the bot on 127.0.0.1 with its own token and the chosen settings, and 
   expect(link.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   expect(link.token).toHaveLength(48);
   const got = await waitFor(async () => (await fetch(`${link.url}/api/status`, { headers: { Authorization: `Bearer ${link.token}` } })).json());
-  expect(got).toEqual({ demos, others: ["C:/a", "C:/b"].join(path.delimiter), poll: "7", host: "127.0.0.1", key: "KEY" });
+  expect(got).toEqual({ demos, others: ["C:/a", "C:/b"].join(path.delimiter), poll: "7", host: "127.0.0.1", key: "KEY", loginKey: expect.stringMatching(/^[0-9a-f]{64}$/) });
+  // The key is only on disk encrypted, and stays the same for the next run.
+  const stored = fs.readFileSync(path.join(home, "login-key"), "utf8");
+  expect(stored).toMatch(/^dpapi:/);
+  expect(reveal(stored)).toBe(got.loginKey);
   expect(fs.existsSync(path.join(home, "data"))).toBe(true);
 
   await host.sync(null);
@@ -61,6 +66,36 @@ test("runs the bot on 127.0.0.1 with its own token and the chosen settings, and 
     const alive = await fetch(`${link.url}/api/status`).then(() => true, () => false);
     if (alive) throw new Error("still running");
   });
+});
+
+test("keeps the login key between runs, and replaces one from another PC", async () => {
+  const { code, home, demos } = fakeBot();
+  const keyFile = path.join(home, "login-key");
+  const run = async () => {
+    const host = new BotHost(code, home);
+    hosts.push(host);
+    await host.sync({ apiKey: "KEY", pollMinutes: 10, demosDir: demos });
+    host.stop();
+    return { stored: fs.readFileSync(keyFile, "utf8"), log: host.status().log.join() };
+  };
+  const first = await run();
+  expect((await run()).stored).toBe(first.stored);
+  const foreign = `dpapi:${Buffer.from("another account").toString("base64")}`;
+  fs.writeFileSync(keyFile, foreign);
+  const moved = await run();
+  expect(reveal(moved.stored)).toMatch(/^[0-9a-f]{64}$/);
+  expect(moved.log).toMatch(/Log it in again/);
+  expect(fs.readFileSync(`${keyFile}.old`, "utf8")).toBe(foreign);
+});
+
+test("switched off while starting, it stays off", async () => {
+  const { code, home, demos } = fakeBot();
+  const host = new BotHost(code, home);
+  hosts.push(host);
+  const starting = host.sync({ apiKey: "KEY", pollMinutes: 10, demosDir: demos });
+  await host.sync(null);
+  await starting;
+  expect(host.status().running).toBe(false);
 });
 
 test("doesn't start without an API key or without the bot's code", async () => {

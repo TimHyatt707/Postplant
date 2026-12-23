@@ -8,10 +8,11 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { DATA, ROOT } from "./config.ts";
+import { reveal, seal } from "./secrets.ts";
 
 /** The bot's code: the submodule in a source checkout, staged next to src/ in the app. */
 export const BOT_CODE = path.join(ROOT, "match-bot");
-/** The bot's login token, followed players and match list. */
+/** The bot's login token (encrypted, with its key in login-key), followed players and match list. */
 export const BOT_HOME = path.join(DATA, "bot-home");
 
 const PREFERRED_PORT = 8731;
@@ -99,6 +100,27 @@ export class BotHost {
     if (this.lines.length > LOG_LINES) this.lines.splice(0, this.lines.length - LOG_LINES);
   }
 
+  /**
+   * The key the bot encrypts its Steam login with, made on first use and itself encrypted by Windows.
+   * One that can't be decrypted (a copy from another PC or account) is set aside for a new key; the
+   * bot then asks to log in again.
+   */
+  private async loginKey(): Promise<string> {
+    const file = path.join(this.home, "login-key");
+    const stored = fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : "";
+    const saved = stored && reveal(stored);
+    if (saved) return saved;
+    const key = crypto.randomBytes(32).toString("hex");
+    const sealed = await seal(key);
+    fs.mkdirSync(this.home, { recursive: true });
+    if (stored) {
+      fs.renameSync(file, `${file}.old`);
+      this.note("The bot's saved Steam login was encrypted on another PC or Windows account. Log it in again.");
+    }
+    fs.writeFileSync(file, sealed);
+    return key;
+  }
+
   private async start(): Promise<void> {
     const s = this.settings;
     if (!s) return;
@@ -111,7 +133,17 @@ export class BotHost {
       this.error = "Enter a Steam Web API key.";
       return;
     }
-    this.port = await freePort(PREFERRED_PORT);
+    let loginKey: string;
+    try {
+      loginKey = await this.loginKey();
+    } catch (e) {
+      this.error = `The match bot wasn't started, so its Steam login isn't saved unprotected: ${(e as Error).message}`;
+      return;
+    }
+    const port = await freePort(PREFERRED_PORT);
+    // Changed or switched off in the meantime: that call starts it, or nothing does.
+    if (this.settings !== s) return;
+    this.port = port;
     this.token = crypto.randomBytes(24).toString("hex");
     fs.mkdirSync(path.join(this.home, "data"), { recursive: true });
     fs.mkdirSync(s.demosDir, { recursive: true });
@@ -127,6 +159,7 @@ export class BotHost {
         POLL_MINUTES: String(s.pollMinutes),
         STATUS_PORT: String(this.port),
         BOT_TOKEN: this.token,
+        LOGIN_KEY: loginKey,
         LISTEN_HOST: "127.0.0.1",
         EXIT_WITH_STDIN: "1",
       },
