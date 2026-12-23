@@ -85,7 +85,7 @@ jobs:
           $portable = "$bundle/portable/Postplant_${env:VERSION}_x64-portable.zip"
           $entries = tar.exe -tf $portable
           if ($LASTEXITCODE -ne 0) { throw 'Could not list the portable package.' }
-          foreach ($file in 'Postplant.exe','service/node.exe','service/parser/Launcher.exe','service/parser/worker.mjs','service/parser/demoparser2.node','service/ui/replay/index.html') {
+          foreach ($file in 'Postplant.exe','service/node.exe','service/parser/Launcher.exe','service/parser/worker.mjs','service/parser/package.json','service/parser/demoparser2.node','service/ui/replay/index.html') {
             if ("Postplant/$file" -notin $entries) { throw "The portable package is missing $file." }
           }
           New-Item -ItemType Directory dist | Out-Null

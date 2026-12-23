@@ -22,6 +22,8 @@ function stage(root: string, files: ReturnType<typeof inputs>): string {
   const dir = path.join(root, "parser");
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, "worker.mjs"), stripTypeScriptTypes(fs.readFileSync(files.worker, "utf8")));
+  // Node looks for the nearest package.json. Without this one it tries the app's, which the sandbox denies.
+  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ private: true, type: "module" }));
   fs.copyFileSync(files.addon, path.join(dir, "demoparser2.node"));
   const launcher = path.join(dir, "Launcher.exe");
   execFileSync(files.compiler, ["/nologo", "/optimize+", "/platform:x64", `/out:${launcher}`, files.launcher], { windowsHide: true });
@@ -56,7 +58,7 @@ export function prepareSourceParser(root: string): string {
     }
     return launcher;
   } finally {
-    for (const file of ["node.exe", "parser/Launcher.exe", "parser/worker.mjs", "parser/demoparser2.node"]) {
+    for (const file of ["node.exe", "parser/Launcher.exe", "parser/worker.mjs", "parser/package.json", "parser/demoparser2.node"]) {
       fs.rmSync(path.join(temp, file), { force: true });
     }
     if (fs.existsSync(path.join(temp, "parser"))) fs.rmdirSync(path.join(temp, "parser"));

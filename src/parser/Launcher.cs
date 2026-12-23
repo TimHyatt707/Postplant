@@ -48,6 +48,7 @@ internal static class Launcher
             GrantDirectoryRead(dir, identity);
             GrantRead(node, identity, FileSystemRights.ReadAndExecute);
             GrantRead(worker, identity, FileSystemRights.Read);
+            GrantRead(Path.Combine(dir, "package.json"), identity, FileSystemRights.Read);
             GrantRead(addon, identity, FileSystemRights.ReadAndExecute);
 
             // Only Windows opens the original demo. The worker gets its read-only handle as stdin.
