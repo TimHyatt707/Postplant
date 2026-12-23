@@ -275,7 +275,7 @@ const server = http.createServer(async (req, res) => {
       if (!fs.existsSync(file)) return send(res, 200, []);
       return send(res, 200, (await workingEncoders(file)).map((e) => ({ ...e, label: ENCODER_LABELS[e.encoder] })));
     }
-    if (route === "GET /api/demos") return send(res, 200, engine.listDemos());
+    if (route === "GET /api/demos") return send(res, 200, await engine.listDemos());
     if (route === "POST /api/replay/demo") {
       const { file } = await body<{ file?: string }>(req);
       if (typeof file !== "string" || !path.isAbsolute(file) || !/\.dem$/i.test(file)) {
@@ -300,7 +300,7 @@ const server = http.createServer(async (req, res) => {
     if (route === "POST /api/plan") {
       const { file } = await body<{ file: string }>(req);
       if (!/\.dem$/i.test(file) || !fs.existsSync(file)) return send(res, 400, { error: "Demo not found." });
-      return send(res, 200, engine.planDemo(file));
+      return send(res, 200, await engine.planDemo(file));
     }
     if (route === "POST /api/record") {
       const { file, clipIds, edits, record } = await body<{ file: string; clipIds: string[] | null; edits?: ClipEdit[]; record?: unknown }>(req);
@@ -310,7 +310,7 @@ const server = http.createServer(async (req, res) => {
       let job;
       try {
         job = checkJobRecord(record);
-        engine.checkEdits(path.resolve(file), edits ?? []);
+        await engine.checkEdits(path.resolve(file), edits ?? []);
       } catch (e) {
         return send(res, 400, { error: (e as Error).message });
       }

@@ -16,8 +16,8 @@ export interface BuiltPlan extends PlanFile {
   linkedSteamId: string;
 }
 
-export function buildPlan(demo: string, cfg: Config, opts: PlanOptions = {}, log: (s: string) => void = () => {}): BuiltPlan {
-  const match = parseDemo(demo, log);
+export async function buildPlan(demo: string, cfg: Config, opts: PlanOptions = {}, log: (s: string) => void = () => {}): Promise<BuiltPlan> {
+  const match = await parseDemo(demo, log);
   let clips = findClips(match, cfg);
   if (opts.round) clips = clips.filter((c) => c.round === opts.round);
   if (opts.max) clips = [...clips].sort((a, b) => Number(b.linked) - Number(a.linked) || b.score - a.score).slice(0, opts.max);

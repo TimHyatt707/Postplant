@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT } from "../config.ts";
@@ -8,25 +8,28 @@ import { prepareSourceParser } from "./prepare.ts";
 type ParsedMatch = Omit<Match, "version" | "source">;
 let launcher: string | undefined;
 
-function parseInSandbox(mode: "header" | "match", demo: string): unknown {
+async function parseInSandbox(mode: "header" | "match", demo: string): Promise<unknown> {
   if (!launcher) {
     const bundled = path.join(ROOT, "parser", "Launcher.exe");
     launcher = fs.existsSync(bundled) ? bundled : prepareSourceParser(ROOT);
   }
-  const result = spawnSync(launcher, [mode, path.resolve(demo)], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
+  const exe = launcher;
+  const options = {
+    encoding: "utf8" as const,
     windowsHide: true,
     timeout: mode === "header" ? 10_000 : 185_000,
     maxBuffer: mode === "header" ? 64 * 1024 : 32 * 1024 * 1024,
+  };
+  // Ending the launcher ends its worker too (its job object closes with it).
+  const stdout = await new Promise<string>((resolve, reject) => {
+    execFile(exe, [mode, path.resolve(demo)], options, (error, out, stderr) => {
+      if (!error) return resolve(out);
+      const why = error.killed ? "the parser took too long or returned too much" : typeof error.code === "number" ? `exited with code ${error.code}` : error.code;
+      reject(new Error(stderr.trim().slice(0, 500) || `Windows demo parser sandbox: ${why ?? error.message}.`));
+    });
   });
-  if (result.error) throw new Error(`Windows demo parser sandbox: ${result.error.message}`);
-  if (result.status !== 0) {
-    const message = result.stderr?.trim().slice(0, 500);
-    throw new Error(message || `Windows demo parser sandbox exited with code ${result.status}.`);
-  }
   try {
-    return JSON.parse(result.stdout);
+    return JSON.parse(stdout);
   } catch {
     throw new Error("The demo parser returned invalid JSON.");
   }
@@ -61,14 +64,14 @@ function isMatch(value: unknown): value is ParsedMatch {
     Array.isArray(value.players) && value.players.every((player: unknown) => object(player) && steamId(player.steamid) && string(player.name));
 }
 
-export function sandboxHeader(demo: string): string {
-  const value = parseInSandbox("header", demo);
+export async function sandboxHeader(demo: string): Promise<string> {
+  const value = await parseInSandbox("header", demo);
   if (!string(value)) throw new Error("The demo parser returned an invalid map name.");
   return value;
 }
 
-export function sandboxMatch(demo: string): ParsedMatch {
-  const value = parseInSandbox("match", demo);
+export async function sandboxMatch(demo: string): Promise<ParsedMatch> {
+  const value = await parseInSandbox("match", demo);
   if (!isMatch(value)) throw new Error("The demo parser returned an invalid match.");
   return value;
 }
